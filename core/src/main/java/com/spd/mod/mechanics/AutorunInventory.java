@@ -31,7 +31,7 @@ final class AutorunInventory {
         }
 
         boolean present() {
-            return storage != null ? storage.getStored().contains(item) : bag.items.contains(item);
+            return storage != null ? storage.getStored().contains(item) : bag.contains(item);
         }
 
         Item take(int quantity) {
@@ -53,7 +53,7 @@ final class AutorunInventory {
         IdentityHashMap<ModLootStorage, Boolean> stores = new IdentityHashMap<>();
         ArrayList<ModAnkh> ankhs = new ArrayList<>();
         // Backpack items first, then Last Stand, then each carried Ankh.
-        scanBag(hero.belongings.backpack, null, result, seen, ankhs);
+        scanBag(hero.belongings.backpack, hero.belongings.backpack, null, result, seen, ankhs);
         ModLastStand stand = ModLastStand.find(hero);
         if (stand != null) scanStorage(stand.storage(), result, seen, stores, ankhs);
         for (int i = 0; i < ankhs.size(); i++)
@@ -61,10 +61,10 @@ final class AutorunInventory {
         return result;
     }
 
-    private static void scanBag(Bag bag, ModLootStorage origin, ArrayList<Entry> result,
+    private static void scanBag(Bag bag, Bag root, ModLootStorage origin, ArrayList<Entry> result,
             IdentityHashMap<Item, Boolean> seen, ArrayList<ModAnkh> ankhs) {
         for (Item item : bag.items)
-            scanItem(item, bag, null, origin, result, seen, ankhs);
+            scanItem(item, root, null, origin, result, seen, ankhs);
     }
 
     private static void scanStorage(ModLootStorage storage, ArrayList<Entry> result,
@@ -78,7 +78,7 @@ final class AutorunInventory {
     private static void scanItem(Item item, Bag bag, ModLootStorage storage, ModLootStorage origin,
             ArrayList<Entry> result, IdentityHashMap<Item, Boolean> seen, ArrayList<ModAnkh> ankhs) {
         if (seen.put(item, true) != null) return;
-        if (item instanceof Bag) scanBag((Bag) item, origin, result, seen, ankhs);
+        if (item instanceof Bag) scanBag((Bag) item, bag == null ? (Bag) item : bag, origin, result, seen, ankhs);
         else {
             result.add(new Entry(item, bag, storage, origin));
             if (item instanceof ModAnkh) ankhs.add((ModAnkh) item);

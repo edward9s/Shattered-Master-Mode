@@ -298,9 +298,12 @@ public class AutorunTest {
         ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
         hero.belongings.backpack.items.add(ankh);
         ankh.storage().getStored().add(strength);
+        Bag pack = hero.belongings.backpack;
+        while (pack.items.size() < pack.capacity()) pack.items.add(new Item());
+        int full = pack.items.size();
         assert consumables.drinkStrength(hero) && drinks[0] == 3;
-        assert ankh.storage().size() == 0;
-        hero.belongings.backpack.items.remove(ankh);
+        assert ankh.storage().size() == 0 && pack.items.size() == full;
+        pack.items.clear();
         stand.detach();
     }
 
