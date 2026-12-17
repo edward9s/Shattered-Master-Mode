@@ -273,6 +273,24 @@ public class AutorunTest {
         level.heaps.remove(26);
     }
 
+    public static final class FuelPotion extends Potion {
+        @Override public boolean isIdentified() { return true; }
+    }
+
+    private static void testStrength(Hero hero) {
+        final int[] drinks = {0};
+        Potion strength = new com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfStrength() {
+            @Override public void execute(Hero user, String action) {
+                assert user == hero && Potion.AC_DRINK.equals(action);
+                drinks[0]++;
+                hero.belongings.backpack.items.remove(this);
+            }
+        };
+        hero.belongings.backpack.items.add(strength);
+        assert AutorunConsumables.drinkStrength(hero) && drinks[0] == 1;
+        assert !AutorunConsumables.drinkStrength(hero);
+    }
+
     private static void testTrinketPolicy(Level level, Hero hero) throws Exception {
         Item fallback = new Item();
         Item lower = new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.MimicTooth();
@@ -308,13 +326,24 @@ public class AutorunTest {
         AutorunTrinket operation = new AutorunTrinket();
         assert !operation.manage(hero, level);
         assert pack.contains(catalyst) && Dungeon.energy == 5;
-        Dungeon.energy = 12;
+        Item strength = new com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfStrength();
+        Item healing = new com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfHealing();
+        Item seed = new com.shatteredpixel.shatteredpixeldungeon.plants.Firebloom.Seed().quantity(2);
+        Item potion = new FuelPotion().quantity(2);
+        pack.items.add(strength);
+        pack.items.add(healing);
+        pack.items.add(seed);
+        Dungeon.energy = 0;
+        assert !operation.manage(hero, level); // four energy is not enough
+        assert seed.quantity() == 2 && pack.contains(catalyst) && Dungeon.energy == 0;
+        pack.items.add(potion);
         assert operation.manage(hero, level);
-        assert !pack.contains(catalyst) && pack.contains(higher) && Dungeon.energy == 6;
-        assert higher.level() == 0;
+        assert !pack.contains(catalyst) && pack.contains(higher) && Dungeon.energy == 4;
+        assert !pack.contains(seed) && potion.quantity() == 1 && higher.level() == 0;
         assert operation.manage(hero, level);
         Item upgraded = hero.belongings.getItem(higher.getClass());
-        assert upgraded != null && upgraded.level() == 1 && Dungeon.energy == 0;
+        assert upgraded != null && upgraded.level() == 1 && Dungeon.energy == 4;
+        assert !pack.contains(potion) && pack.contains(strength) && pack.contains(healing);
         assert !operation.manage(hero, level);
         assert com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted == oldCrafted + 2;
         pack.items.clear();
@@ -387,6 +416,7 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testEquipment(hero);
+        testStrength(hero);
         testTrinketPolicy(level, hero);
         testGas(level, hero);
         testRoute(level, hero);

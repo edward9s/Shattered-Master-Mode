@@ -117,6 +117,8 @@ final class AutorunController implements Callback {
         }
 
         path.surveyed[hero.pos] = true;
+        if (!path.gassed(hero.pos) && path.safe(hero.pos)
+                && AutorunConsumables.drinkStrength(hero)) return true;
         if (equipment.manage(hero)) return true;
         keys.reset();
         if (attempted >= 0) {

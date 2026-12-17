@@ -4,6 +4,8 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
+import com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion;
+import com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfStrength;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
@@ -12,6 +14,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /** Optional native trinket alchemy. No trinket/toolkit classes in the injected ABI. */
@@ -192,12 +195,129 @@ final class AutorunTrinket {
         }
     }
 
+    // Fuel is optional even when the host supports trinkets. Resolve energyVal
+    // and Seed at runtime so older hosts keep their existing-energy alchemy.
+    private static final class Fuel {
+        final Item item;
+        final int quantity, energy;
+
+        Fuel(Item item, int quantity, int energy) {
+            this.item = item;
+            this.quantity = quantity;
+            this.energy = energy;
+        }
+    }
+
+    private static final class FuelApi {
+        final Class<?> seed;
+        final Method value;
+
+        FuelApi() throws ReflectiveOperationException {
+            seed = type(ROOT + "plants.Plant$Seed").asSubclass(Item.class);
+            value = method(Item.class, "energyVal", int.class);
+        }
+
+        static FuelApi load() {
+            try {
+                return new FuelApi();
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                GLog.w("Autorun: trinket fuel unavailable: " + e);
+                return null;
+            }
+        }
+
+        int value(Item item) throws ReflectiveOperationException {
+            return (Integer) value.invoke(item);
+        }
+
+        private boolean eligible(Hero hero, Item item) {
+            if (item.quantity() <= 0 || item.unique || item.isEquipped(hero)
+                    || Dungeon.quickslot.contains(item) || !hero.belongings.backpack.contains(item)
+                    || item instanceof PotionOfStrength) return false;
+            // Preserve quest seeds and important permanent/survival potions,
+            // including subclasses supplied by the host.
+            for (Class<?> cl = item.getClass(); cl != null; cl = cl.getSuperclass()) {
+                String name = cl.getName();
+                if (name.equals(ROOT + "plants.Rotberry$Seed")
+                        || name.equals(ROOT + "plants.Starflower$Seed")
+                        || name.equals(ROOT + "plants.Stormvine$Seed")) return false;
+                String simple = cl.getSimpleName();
+                if ("PotionOfHealing".equals(simple) || "PotionOfExperience".equals(simple)
+                        || "PotionOfLevitation".equals(simple) || "PotionOfPurity".equals(simple)
+                        || "PotionOfMastery".equals(simple) || "PotionOfDivineInspiration".equals(simple)
+                        || "PotionOfCleansing".equals(simple)) return false;
+            }
+            return seed.isInstance(item) || item instanceof Potion;
+        }
+
+        ArrayList<Fuel> plan(Hero hero, int missing) throws ReflectiveOperationException {
+            ArrayList<Item> supplies = new ArrayList<>();
+            for (Item item : hero.belongings) {
+                if (eligible(hero, item) && value(item) > 0) supplies.add(item);
+            }
+            supplies.sort(Comparator.comparing((Item item) -> !seed.isInstance(item))
+                    .thenComparing(Comparator.comparingInt(Item::quantity).reversed()));
+            ArrayList<Fuel> result = new ArrayList<>();
+            for (Item item : supplies) {
+                if (missing <= 0) break;
+                Item copy = item.duplicate();
+                if (copy == null || copy == item || copy.getClass() != item.getClass()
+                        || copy.quantity() != item.quantity() || value(copy) != value(item))
+                    throw new IllegalStateException("Invalid alchemy fuel copy");
+                int count = 1;
+                int energy = value(copy.quantity(count));
+                while (energy < missing && count < item.quantity()) {
+                    energy = value(copy.quantity(++count));
+                }
+                if (energy <= 0) continue;
+                result.add(new Fuel(item, count, energy));
+                missing -= energy;
+            }
+            // Never spend a partial budget on a recipe that cannot finish.
+            return missing <= 0 ? result : null;
+        }
+
+        int consume(Hero hero, List<Fuel> fuels) throws ReflectiveOperationException {
+            // Validate all portions before the first inventory mutation.
+            for (Fuel fuel : fuels) {
+                if (!eligible(hero, fuel.item) || fuel.item.quantity() < fuel.quantity)
+                    throw new IllegalStateException("Alchemy fuel disappeared");
+                Item copy = fuel.item.duplicate();
+                if (copy == null || copy == fuel.item || copy.getClass() != fuel.item.getClass()
+                        || value(copy.quantity(fuel.quantity)) != fuel.energy)
+                    throw new IllegalStateException("Alchemy fuel value changed");
+            }
+            int total = 0;
+            ArrayList<Item> consumed = new ArrayList<>();
+            for (Fuel fuel : fuels) {
+                Item item = fuel.item;
+                int before = item.quantity();
+                Item portion = fuel.quantity == before
+                        ? item.detachAll(hero.belongings.backpack) : item.split(fuel.quantity);
+                if (portion == null || portion.quantity() != fuel.quantity || value(portion) != fuel.energy
+                        || (fuel.quantity == before ? hero.belongings.backpack.contains(item)
+                            : item.quantity() != before - fuel.quantity))
+                    throw new IllegalStateException("Consumed fuel differs from plan");
+                consumed.add(portion);
+                total = Math.addExact(total, fuel.energy);
+            }
+            // As in native alchemy, reveal consumed potion types only after
+            // all portions have been valued, so identification cannot change costs.
+            for (Item item : consumed) {
+                if (item instanceof Potion && !item.isIdentified()) item.identify();
+            }
+            return total;
+        }
+    }
+
     private static final class Plan {
         final Item input, output, kit;
         final int cost, energy, portable;
         final boolean create;
+        final List<Fuel> fuels;
 
-        Plan(Item input, Item output, Item kit, int cost, int energy, int portable, boolean create) {
+        Plan(Item input, Item output, Item kit, int cost, int energy, int portable,
+                boolean create, List<Fuel> fuels) {
             this.input = input;
             this.output = output;
             this.kit = kit;
@@ -205,6 +325,7 @@ final class AutorunTrinket {
             this.energy = energy;
             this.portable = portable;
             this.create = create;
+            this.fuels = fuels;
         }
     }
 
@@ -216,6 +337,7 @@ final class AutorunTrinket {
         final Object category;
         final int offerCount, pot;
         final Toolkit toolkit;
+        final FuelApi fuel;
 
         Api(Class<?> catalyst) throws ReflectiveOperationException {
             this.catalyst = catalyst.asSubclass(Item.class);
@@ -239,6 +361,7 @@ final class AutorunTrinket {
             crafted = staticField(type(ROOT + "Statistics"), "itemsCrafted", int.class);
             badges = staticMethod(type(ROOT + "Badges"), "validateItemsCrafted", void.class);
             toolkit = Toolkit.load();
+            fuel = FuelApi.load();
         }
 
         @SuppressWarnings("unchecked")
@@ -266,12 +389,17 @@ final class AutorunTrinket {
             if (global < 0) throw new IllegalStateException("Negative global energy");
             Item kit = null;
             int portable = 0;
-            if (!knownPot(level, pot) || global < cost) {
-                if (toolkit == null || (kit = toolkit.ready(hero)) == null) return null;
+            boolean potKnown = knownPot(level, pot);
+            if ((!potKnown || global < cost) && toolkit != null && (kit = toolkit.ready(hero)) != null) {
                 portable = (Integer) toolkit.available.invoke(kit);
                 if (portable < 0) throw new IllegalStateException("Negative toolkit energy");
             }
-            if ((long) global + portable < cost) return null;
+            if (!potKnown && kit == null) return null;
+            int missing = (int) Math.max(0L, (long) cost - global - portable);
+            List<Fuel> fuels = new ArrayList<>();
+            if (missing > 0) {
+                if (fuel == null || (fuels = fuel.plan(hero, missing)) == null) return null;
+            }
             Item output;
             if (creating) {
                 output = roll(input);
@@ -289,7 +417,7 @@ final class AutorunTrinket {
                     throw new IllegalStateException("Native upgrade returned an invalid result");
             }
             if (output.quantity() != 1) throw new IllegalStateException("Invalid trinket quantity");
-            return new Plan(input, output, kit, cost, global, portable, creating);
+            return new Plan(input, output, kit, cost, global, portable, creating, fuels);
         }
 
         void commit(Hero hero, Level level, Plan plan) throws ReflectiveOperationException {
@@ -298,14 +426,19 @@ final class AutorunTrinket {
                 throw new IllegalStateException("Toolkit energy changed during recipe");
             if (!hero.belongings.backpack.contains(plan.input))
                 throw new IllegalStateException("Recipe input disappeared");
+            int budget = plan.energy;
+            if (!plan.fuels.isEmpty()) {
+                budget = Math.addExact(budget, fuel.consume(hero, plan.fuels));
+                energy.setInt(null, budget);
+            }
             plan.input.detachAll(hero.belongings.backpack);
             if (hero.belongings.backpack.contains(plan.input))
                 throw new IllegalStateException("Recipe input was not detached");
             int globalCost = plan.cost;
             if (plan.kit != null) globalCost = (Integer) toolkit.consume.invoke(plan.kit, plan.cost);
-            if (globalCost != Math.max(0, plan.cost - plan.portable) || globalCost > plan.energy)
+            if (globalCost != Math.max(0, plan.cost - plan.portable) || globalCost > budget)
                 throw new IllegalStateException("Native toolkit spent unexpected energy");
-            energy.setInt(null, plan.energy - globalCost);
+            energy.setInt(null, budget - globalCost);
             countUses.invoke(null, crystal, globalCost);
             if (plan.create) {
                 countUse.invoke(null, plan.input.getClass());
