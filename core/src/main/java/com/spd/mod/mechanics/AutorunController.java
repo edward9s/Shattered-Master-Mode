@@ -163,8 +163,9 @@ final class AutorunController implements Callback {
             path.allowGas(true);
             if (explore(hero, level, clear, returning, here)) return true;
         }
-        if (!clear || level.locked || returning) return false;
+        if (!clear || level.locked || returning) return leaveGas(hero);
         if (pendingKey(level)) {
+            if (leaveGas(hero)) return true;
             GLog.w("Autorun stopped: a floor key could not be collected.");
             return false;
         }
@@ -176,8 +177,27 @@ final class AutorunController implements Callback {
         if (path.hasGas()) {
             path.allowGas(true);
             path.scan(hero.pos);
-            return stairs(hero, level, false, ability);
+            if (stairs(hero, level, false, ability)) return true;
         }
+        return leaveGas(hero);
+    }
+
+    // Do not idle in a gas cloud after the last objective, including Run-only mode.
+    private boolean leaveGas(Hero hero) {
+        if (!path.gassed(hero.pos)) return false;
+        path.allowGas(true);
+        path.scan(hero.pos);
+        for (int i = 1; i < path.size; i++) {
+            int p = path.cells[i];
+            if (!path.gassed(p)) return move(hero, p);
+        }
+        ModAutoAttack ability = path.level.locked ? null : ability(hero);
+        if (ability != null) {
+            for (int p = 0; p < path.level.length(); p++) {
+                if (!path.gassed(p) && path.canFlash(p) && flash(hero, ability, p)) return true;
+            }
+        }
+        GLog.w("Autorun stopped: no safe retreat from gas.");
         return false;
     }
 

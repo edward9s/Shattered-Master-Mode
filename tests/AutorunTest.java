@@ -236,7 +236,12 @@ public class AutorunTest {
         chest.type = Heap.Type.HEAP;
         assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
         level.heaps.remove(26);
-        assert controller.step(hero, level, true, false) && hero.curAction.dst == 25;
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 25;
+        hero.pos = 25;
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 24;
+        hero.pos = 24;
+        assert !controller.step(hero, level, false, false);
+        assert new AutorunController().step(hero, level, true, false) && hero.curAction.dst == 25;
         Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
         level.blobs.clear();
 

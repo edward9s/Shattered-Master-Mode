@@ -127,6 +127,13 @@ final class AutorunPath {
 
     boolean hasGas() { return hasGas; }
 
+    boolean gassed(int p) {
+        for (Blob blob : hazards) {
+            if (gas(blob) && blob.cur[p] > 0) return true;
+        }
+        return false;
+    }
+
     void allowGas(boolean allow) {
         if (allowGas != allow) discardRoute();
         allowGas = allow;
