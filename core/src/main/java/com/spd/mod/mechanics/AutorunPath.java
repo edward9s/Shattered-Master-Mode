@@ -272,7 +272,7 @@ final class AutorunPath {
                     approach = p;
                     break;
                 }
-                if (frontier < 0 && frontier(p)) frontier = p;
+                if (frontier < 0 && explorationEdge(p)) frontier = p;
                 if (far < 0 || distance[p] > distance[far]) far = p;
             }
             for (int offset : offsets) {
@@ -302,6 +302,19 @@ final class AutorunPath {
                 || escapeFirst[evadeGoal] < 0 || danger[evadeGoal])
             evadeGoal = frontier >= 0 ? frontier : far;
         return evadeGoal < 0 ? -1 : escapeFirst[evadeGoal];
+    }
+
+    // Evasion uses a separate BFS; never consult the ordinary scan's
+    // cached parent/edge arrays when evaluating its exploration goals.
+    private boolean explorationEdge(int cell) {
+        if (surveyed[cell]) return false;
+        if (!level.visited[cell]) return true;
+        for (int offset : offsets) {
+            int q = cell + offset;
+            if (q >= 0 && q < danger.length && level.distance(cell, q) == 1
+                    && unknownFloor(q)) return true;
+        }
+        return false;
     }
 
     // Escape by the shortest passable route, without stepping closer to
