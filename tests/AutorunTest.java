@@ -224,6 +224,42 @@ public class AutorunTest {
         level.map[23] = previous;
     }
 
+    private static void testTemporaryBlock(Level level, Hero hero) {
+        hero.pos = 24;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.failed(25);
+        path.scan(hero.pos);
+        assert !path.reached(25);
+        path.prepare(hero);
+        assert path.blocked(25);
+        int old = level.map[25];
+        level.map[25] = Terrain.OPEN_DOOR;
+        path.prepare(hero);
+        assert !path.blocked(25);
+        path.scan(hero.pos);
+        assert path.reached(25);
+        level.map[25] = old;
+    }
+
+    private static void testUnreachableEnemy(Level level, Hero hero) {
+        hero.pos = 22;
+        level.pit[23] = true;
+        Rat rat = new Rat();
+        rat.pos = 26;
+        rat.state = rat.HUNTING;
+        level.mobs.add(rat);
+        assert !new AutorunController().step(hero, level, true, false);
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        assert new AutorunController().step(hero, level, false, false);
+        assert ability.flashed == 25 && ability.strikes == 0;
+        ability.detach();
+        level.mobs.remove(rat);
+        level.pit[23] = false;
+        hero.pos = 24;
+    }
+
     private static void testMimic(Level level, Hero hero) {
         com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mimic mimic =
                 new com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mimic();
@@ -714,6 +750,8 @@ public class AutorunTest {
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
         testAffect(hero);
         testAvoidance(level, hero);
+        testTemporaryBlock(level, hero);
+        testUnreachableEnemy(level, hero);
         testMimic(level, hero);
         testTrapRoute(level, hero);
         testTrapFlash(level, hero);

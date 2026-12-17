@@ -27,8 +27,8 @@ final class AutorunPath {
     private final boolean[] edges;
     private final int[] doors, stands;
     private final ArrayList<Blob> hazards = new ArrayList<>();
-    private boolean allowGas;
-    private boolean hasGas;
+    private boolean allowBlobs;
+    private boolean hasBlobs;
     private boolean allowTraps;
     private boolean hasTraps;
     private final int[] terrainSnapshot;
@@ -36,7 +36,11 @@ final class AutorunPath {
     private int remaining;
     int doorCount;
     final boolean[] surveyed;
-    final boolean[] blocked;
+    private final boolean[] blocked;
+    private final int[] blockedTerrain, blockedAt;
+    private final boolean[] blockedOccupied;
+    private boolean wasRooted;
+    private int progress, lastPosition = -1;
     private final boolean[] occupied;
     private final boolean[] danger, searched;
     private final int[] escapeQueue, escapeFirst;
@@ -76,6 +80,9 @@ final class AutorunPath {
         mappedSnapshot = new boolean[n];
         surveyed = new boolean[n];
         blocked = new boolean[n];
+        blockedTerrain = new int[n];
+        blockedAt = new int[n];
+        blockedOccupied = new boolean[n];
         occupied = new boolean[n];
         danger = new boolean[n];
         searched = new boolean[n];
@@ -90,7 +97,7 @@ final class AutorunPath {
 
     void prepare(Hero hero) {
         hazards.clear();
-        hasGas = false;
+        hasBlobs = false;
         hasTraps = false;
         for (Trap trap : level.traps.valueList()) {
             if (trap.active) { hasTraps = true; break; }
@@ -99,9 +106,9 @@ final class AutorunPath {
         Arrays.fill(occupied, false);
         threats.clear();
         for (Blob blob : level.blobs.values()) {
-            if ((blob instanceof Fire || gas(blob)) && blob.cur != null) {
+            if ((blob instanceof Fire || protectedBlob(blob)) && blob.cur != null) {
                 hazards.add(blob);
-                if (gas(blob) && blob.volume > 0) hasGas = true;
+                if (protectedBlob(blob) && blob.volume > 0) hasBlobs = true;
             }
         }
         for (Mob mob : level.mobs) {
@@ -126,11 +133,32 @@ final class AutorunPath {
                 }
             }
         }
+        if (lastPosition >= 0 && hero.pos != lastPosition) progress++;
+        lastPosition = hero.pos;
+        for (int cell = 0; cell < blocked.length; cell++) {
+            if (blocked[cell] && (blockedTerrain[cell] != level.map[cell]
+                    || blockedOccupied[cell] != occupied[cell]
+                    || wasRooted != hero.rooted || progress - blockedAt[cell] >= 8)) {
+                blocked[cell] = false;
+                discardRoute();
+            }
+        }
+        wasRooted = hero.rooted;
     }
 
-    private static boolean gas(Blob blob) {
+    void failed(int cell) {
+        blocked[cell] = true;
+        blockedTerrain[cell] = level.map[cell];
+        blockedOccupied[cell] = occupied[cell];
+        blockedAt[cell] = progress;
+        discardRoute();
+    }
+
+    boolean blocked(int cell) { return blocked[cell]; }
+
+    private static boolean protectedBlob(Blob blob) {
         return blob instanceof ToxicGas || blob instanceof CorrosiveGas || blob instanceof ParalyticGas
-                || electricity(blob);
+                || electricity(blob) || blob.getClass() == Fire.class;
     }
 
     // Avoid linking a newer Electricity class in older hosts.
@@ -142,7 +170,7 @@ final class AutorunPath {
         return false;
     }
 
-    boolean hasGas() { return hasGas; }
+    boolean hasBlobs() { return hasBlobs; }
     boolean hasTraps() { return hasTraps; }
 
     boolean trapped(int cell) {
@@ -150,26 +178,26 @@ final class AutorunPath {
         return trap != null && trap.active;
     }
 
-    boolean hazard(int cell) { return trapped(cell) || gassed(cell); }
+    boolean hazard(int cell) { return trapped(cell) || inBlob(cell); }
 
     void allowTraps(boolean allow) {
         if (allowTraps != allow) discardRoute();
         allowTraps = allow;
     }
 
-    boolean gassed(int p) {
+    boolean inBlob(int p) {
         for (Blob blob : hazards) {
-            if (gas(blob) && blob.cur[p] > 0) return true;
+            if (protectedBlob(blob) && blob.cur[p] > 0) return true;
         }
         return false;
     }
 
-    void allowGas(boolean allow) {
-        if (allowGas != allow) discardRoute();
-        allowGas = allow;
+    void allowBlobs(boolean allow) {
+        if (allowBlobs != allow) discardRoute();
+        allowBlobs = allow;
     }
 
-    // Refresh only for an actual gas exposure, never merely for planning.
+    // Refresh only for actual protected blob exposure, never merely for planning.
     // Check the host game's native immunity before issuing the action.
     boolean protect(Hero hero, int p) {
         // Floating avoids the native floor press, including shock traps.
@@ -181,7 +209,7 @@ final class AutorunPath {
             if (!hero.flying) return false;
         }
         for (Blob blob : hazards) {
-            if (gas(blob) && blob.cur[p] > 0
+            if (protectedBlob(blob) && blob.cur[p] > 0
                     && (!hero.isImmune(blob.getClass()) || hero.buff(BlobImmunity.class) != null)) {
                 needed = true;
                 break;
@@ -189,7 +217,7 @@ final class AutorunPath {
         }
         if (needed) Buff.prolong(hero, BlobImmunity.class, 5f);
         for (Blob blob : hazards) {
-            if (gas(blob) && blob.cur[p] > 0 && !hero.isImmune(blob.getClass())) return false;
+            if (protectedBlob(blob) && blob.cur[p] > 0 && !hero.isImmune(blob.getClass())) return false;
         }
         return true;
     }
@@ -268,7 +296,7 @@ final class AutorunPath {
         } else if (!level.passable[p] || level.avoid[p]) return false;
         for (int i = 0; i < hazards.size(); i++) {
             Blob blob = hazards.get(i);
-            if (blob.cur[p] > 0 && !(allowGas && gas(blob))) return false;
+            if (blob.cur[p] > 0 && !(allowBlobs && protectedBlob(blob))) return false;
         }
         return true;
     }
@@ -346,7 +374,7 @@ final class AutorunPath {
 
     int resume(int start) {
         int p = cells[remaining-1];
-        if (level.distance(start, p) != 1 || !safe(p)
+        if (level.distance(start, p) != 1 || blocked[p] || !safe(p)
                 || !Arrays.equals(terrainSnapshot, level.map)
                 || !Arrays.equals(visitedSnapshot, level.visited)
                 || !Arrays.equals(mappedSnapshot, level.mapped)) return -1;
@@ -367,20 +395,20 @@ final class AutorunPath {
     }
 
     boolean canFlash(int p) {
-        return !occupied[p] && level.insideMap(p) && safe(p);
+        return !occupied[p] && !blocked[p] && level.insideMap(p) && safe(p);
     }
 
     // An observed attack justifies approaching the source even when its
     // neighbouring landing tile has not yet been revealed.
     boolean attackLanding(int cell) {
         return cell >= 0 && cell < occupied.length && level.insideMap(cell)
-                && !occupied[cell] && safeTerrain(cell);
+                && !occupied[cell] && !blocked[cell] && safeTerrain(cell);
     }
 
     int unexplored(int start) {
         int best = -1, distance = Integer.MAX_VALUE;
         for (int p = 0; p < parent.length; p++) {
-            if (!level.visited[p] && !surveyed[p] && !occupied[p] && level.insideMap(p)
+            if (!level.visited[p] && !surveyed[p] && !occupied[p] && !blocked[p] && level.insideMap(p)
                     && safeTerrain(p)) {
                 int d = level.distance(start, p);
                 if (d < distance) { best = p; distance = d; }

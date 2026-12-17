@@ -20,6 +20,7 @@ import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 import com.watabou.utils.Callback;
 
 import java.util.HashSet;
+import java.util.HashMap;
 
 /** One decision per native input opportunity. A new scene or Run resets all deferrals. */
 final class AutorunController implements Callback {
@@ -45,6 +46,7 @@ final class AutorunController implements Callback {
     private boolean animating;
     private long started;
     private Mob opponent;
+    private final HashMap<Mob, Integer> deferredEnemies = new HashMap<>();
     private ModAutorun.Attack remote;
     private int pursuit;
     private int hp, misses;
@@ -61,21 +63,28 @@ final class AutorunController implements Callback {
             path = new AutorunPath(level);
             deferred = new boolean[level.length()];
         }
-        if (path.level != level || transitioning) return false;
+        if (path.level != level) return false;
+        if (transitioning) {
+            // RunTag only calls step when native input is ready again.
+            // If the same floor is still active, the transition was refused.
+            transitioning = false;
+            GLog.w("Autorun stopped: native floor transition did not complete.");
+            return false;
+        }
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
-        if (hero.pos == from) path.blocked[next] = true;
-        from = -1;
         path.prepare(hero);
+        if (hero.pos == from) path.failed(next);
+        from = -1;
         if (!protect(hero, hero.pos)) return false;
         // An immediate threat that cannot be fought takes priority over loot and combat.
         if (path.dangerous(hero.pos)) {
             path.discardRoute();
             opponent = null;
             path.allowTraps(false);
-            path.allowGas(false);
+            path.allowBlobs(false);
             int escape = path.escape(hero.pos);
-            if (escape < 0 && path.hasGas()) {
-                path.allowGas(true);
+            if (escape < 0 && path.hasBlobs()) {
+                path.allowBlobs(true);
                 escape = path.escape(hero.pos);
             }
             if (escape < 0) {
@@ -83,11 +92,12 @@ final class AutorunController implements Callback {
                 escape = path.escape(hero.pos);
             }
             if (escape >= 0) return walk(hero, escape);
+            if (flashRetreat(hero)) return true;
             GLog.w("Autorun stopped: no safe retreat.");
             return false;
         }
-        Mob enemy = target(hero, level);
-        if (enemy != null) {
+        Mob enemy;
+        while ((enemy = target(hero, level)) != null) {
             if (enemy != opponent || enemy.HP != hp) misses = 0;
             opponent = enemy;
             hp = enemy.HP;
@@ -115,16 +125,11 @@ final class AutorunController implements Callback {
                 misses++;
                 return true;
             }
-        } else {
-            opponent = null;
-        }
-
-        if (enemy != null) {
             path.allowTraps(false);
-            path.allowGas(false);
+            path.allowBlobs(false);
             int approach = approach(hero, level, enemy);
-            if (approach < 0 && path.hasGas()) {
-                path.allowGas(true);
+            if (approach < 0 && path.hasBlobs()) {
+                path.allowBlobs(true);
                 approach = approach(hero, level, enemy);
             }
             if (approach < 0) {
@@ -132,13 +137,17 @@ final class AutorunController implements Callback {
                 approach = approach(hero, level, enemy);
             }
             if (approach >= 0) return move(hero, approach);
-            GLog.w("Autorun stopped: no safe approach to enemy.");
-            return false;
+            if (flashNear(hero, enemy)) return true;
+            // Do not retry the same unreachable enemy until it moves or
+            // becomes attackable from a new position.
+            deferredEnemies.put(enemy, enemy.pos);
+            GLog.w("Autorun: deferring unreachable enemy at " + enemy.pos);
         }
+        opponent = null;
 
         if (pursueAttack(hero, level, combo)) return true;
         path.surveyed[hero.pos] = true;
-        if (!path.gassed(hero.pos) && path.safe(hero.pos)
+        if (!path.inBlob(hero.pos) && path.safe(hero.pos)
                 && consumables.drinkStrength(hero)) return true;
         if (equipment.manage(hero)) return true;
         keys.reset();
@@ -164,7 +173,7 @@ final class AutorunController implements Callback {
         pickup = null;
         retried = false;
 
-        if (!returning && !level.locked && !path.gassed(hero.pos) && path.safe(hero.pos)
+        if (!returning && !level.locked && !path.inBlob(hero.pos) && path.safe(hero.pos)
                 && trinket.manage(hero, level)) return true;
 
         if (continuing && clear == routeClear && returning == routeReturning && level.locked == routeLocked
@@ -185,20 +194,23 @@ final class AutorunController implements Callback {
         }
         // Exhaust ordinary routes before considering protected crossings.
         path.allowTraps(false);
-        path.allowGas(false);
+        path.allowBlobs(false);
         if (explore(hero, level, clear, returning, here)) return true;
-        if (path.hasGas()) {
-            path.allowGas(true);
+        if (path.hasBlobs()) {
+            path.allowBlobs(true);
             if (explore(hero, level, clear, returning, here)) return true;
         }
         if (path.hasTraps()) {
-            path.allowGas(path.hasGas());
+            path.allowBlobs(path.hasBlobs());
             path.allowTraps(true);
             if (explore(hero, level, clear, returning, here)) return true;
         }
         if (!clear || level.locked || returning) {
             if (returnFromFlash(hero, level)) return true;
-            return leaveHazard(hero);
+            if (leaveHazard(hero)) return true;
+            if (clear) GLog.w(level.locked ? "Autorun stopped: floor remains locked."
+                    : "Autorun stopped: no usable route to the up stairs.");
+            return false;
         }
         if (pendingKey(level)) {
             if (leaveHazard(hero)) return true;
@@ -214,22 +226,24 @@ final class AutorunController implements Callback {
         // Prefer an ordinary exit route; do not return to a previous
         // teleport origin if the exit can already be reached.
         path.allowTraps(false);
-        path.allowGas(false);
+        path.allowBlobs(false);
         path.scan(hero.pos);
         if (stairs(hero, level, false, ability)) return true;
-        if (path.hasGas()) {
-            path.allowGas(true);
+        if (path.hasBlobs()) {
+            path.allowBlobs(true);
             path.scan(hero.pos);
             if (stairs(hero, level, false, ability)) return true;
         }
         if (path.hasTraps()) {
-            path.allowGas(path.hasGas());
+            path.allowBlobs(path.hasBlobs());
             path.allowTraps(true);
             path.scan(hero.pos);
             if (stairs(hero, level, false, ability)) return true;
         }
         if (returnFromFlash(hero, level)) return true;
-        return leaveHazard(hero);
+        if (leaveHazard(hero)) return true;
+        GLog.w("Autorun stopped: no usable route to the down stairs.");
+        return false;
     }
 
     private boolean returnFromFlash(Hero hero, Level level) {
@@ -252,7 +266,7 @@ final class AutorunController implements Callback {
     // Do not idle on a protected trap or in a harmful blob.
     private boolean leaveHazard(Hero hero) {
         if (!path.hazard(hero.pos)) return false;
-        path.allowGas(true);
+        path.allowBlobs(true);
         path.allowTraps(true);
         path.scan(hero.pos);
         for (int i = 1; i < path.size; i++) {
@@ -287,7 +301,7 @@ final class AutorunController implements Callback {
             return false;
         }
         path.allowTraps(false);
-        path.allowGas(false);
+        path.allowBlobs(false);
         // Never aim at the mob's new hidden position. A fresh attack is
         // evidence only for the cell from which it was actually launched.
         Mob source = remote.mob;
@@ -346,6 +360,41 @@ final class AutorunController implements Callback {
         return move(hero, best);
     }
 
+    private boolean flashNear(Hero hero, Mob enemy) {
+        ModAutoAttack ability = path.level.locked ? null : ability(hero);
+        if (ability == null) return false;
+        path.allowTraps(false);
+        path.allowBlobs(false);
+        int best = -1, distance = Integer.MAX_VALUE;
+        for (int cell = 0; cell < path.level.length(); cell++) {
+            if (cell == hero.pos || path.level.distance(cell, enemy.pos) != 1
+                    || !path.canFlash(cell)) continue;
+            int d = path.level.distance(hero.pos, cell);
+            if (d < distance) { best = cell; distance = d; }
+        }
+        if (best < 0 || !ability.flash(best)) return false;
+        path.discardRoute();
+        path.surveyed[best] = true;
+        return true;
+    }
+
+    private boolean flashRetreat(Hero hero) {
+        ModAutoAttack ability = path.level.locked ? null : ability(hero);
+        if (ability == null) return false;
+        path.allowTraps(false);
+        path.allowBlobs(false);
+        int best = -1, distance = Integer.MAX_VALUE;
+        for (int cell = 0; cell < path.level.length(); cell++) {
+            if (cell == hero.pos || !path.canFlash(cell)) continue;
+            int d = path.level.distance(hero.pos, cell);
+            if (d < distance) { best = cell; distance = d; }
+        }
+        if (best < 0 || !ability.flash(best)) return false;
+        path.discardRoute();
+        path.surveyed[best] = true;
+        return true;
+    }
+
     private int approach(Hero hero, Level level, Mob enemy) {
         path.scan(hero.pos);
         for (int i = 1; i < path.size; i++) {
@@ -357,7 +406,7 @@ final class AutorunController implements Callback {
 
     private boolean explore(Hero hero, Level level, boolean clear, boolean returning, Heap here) {
         path.scan(hero.pos);
-        if (returning && !level.locked && stairs(hero, level, true, null)) return true;
+        if (returning && !level.locked && stairs(hero, level, true, ability(hero))) return true;
         if (path.searchHere(hero.pos)) {
             hero.search(true);
             return true;
@@ -409,7 +458,6 @@ final class AutorunController implements Callback {
         }
         ModAutoAttack ability = level.locked ? null : ability(hero);
         if (ability != null) {
-            if (returning && stairs(hero, level, true, ability)) return true;
             // A transparent door can leave a fully visible but unreachable room.
             int remote = -1;
             for (Heap heap : keys.heaps(level)) {
@@ -537,7 +585,12 @@ final class AutorunController implements Callback {
             if (path.reached(cell)) return move(hero, cell);
             return ability != null && path.canFlash(cell) && protect(hero, cell) && ability.flash(cell);
         }
-        if (level.heaps.get(cell, null) != null || !hero.handle(cell)) return false;
+        if (level.heaps.get(cell, null) != null || hero.rooted) return false;
+        if (!hero.handle(cell) || !(hero.curAction instanceof HeroAction.LvlTransition)) {
+            hero.curAction = null;
+            GLog.w("Autorun: native stairs action was not a floor transition.");
+            return false;
+        }
         transitioning = true;
         if (!up) AutorunTransition.watch();
         hero.next();
@@ -549,6 +602,11 @@ final class AutorunController implements Callback {
         int distance = Integer.MAX_VALUE;
         for (Mob mob : level.mobs) {
             boolean mimic = mimic(mob);
+            Integer deferredCell = deferredEnemies.get(mob);
+            if (deferredCell != null) {
+                if (deferredCell == mob.pos && !hero.canAttack(mob)) continue;
+                deferredEnemies.remove(mob);
+            }
             if ((mob.alignment != Char.Alignment.ENEMY
                     && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
                     || mob instanceof NPC || !mob.isAlive()
