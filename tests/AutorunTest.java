@@ -252,6 +252,27 @@ public class AutorunTest {
         level.mapped[16] = mapped;
     }
 
+    private static void testExitAfterFlash(Level level, Hero hero) {
+        hero.pos = 22;
+        level.pit[24] = true;
+        Heap loot = new Heap();
+        loot.pos = 26;
+        loot.items.add(new Item());
+        level.heaps.put(26, loot);
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, true, false);
+        assert ability.flashed == 26;
+        level.heaps.remove(26);
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        assert ability.flashed == 26;
+        ability.detach();
+        level.pit[24] = false;
+        hero.pos = 24;
+    }
+
     private static void testSecretDoor(Level level, Hero hero) {
         int previous = level.map[26];
         boolean passable = level.passable[26];
@@ -599,6 +620,7 @@ public class AutorunTest {
         testMimic(level, hero);
         testTrapRoute(level, hero);
         testExploredDoor(level, hero);
+        testExitAfterFlash(level, hero);
         testSecretDoor(level, hero);
         testRemoteAttack(level, hero);
         com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning lightning =
@@ -735,11 +757,11 @@ public class AutorunTest {
         level.avoid[23] = true;
         AutorunPath path = new AutorunPath(level);
         path.scan(24);
-        assert path.unexplored() == 22;
+        assert path.unexplored(24) == 22;
         assert new AutorunController().step(hero, level, true, false);
         assert ability.flashed == 22;
         level.pit[22] = true;
-        assert path.unexplored() == -1;
+        assert path.unexplored(24) == -1;
 
         Dungeon.droppedItems = new SparseArray<>();
         pack.items.add(new Potion());

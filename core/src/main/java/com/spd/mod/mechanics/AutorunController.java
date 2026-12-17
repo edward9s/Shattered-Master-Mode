@@ -95,6 +95,7 @@ final class AutorunController implements Callback {
                 return false;
             }
             ModAutoAttack ability = combo ? ability(hero) : null;
+            path.allowTraps(false);
             if (ability != null) {
                 int landing = ability.landing(enemy);
                 if (landing >= 0 && path.safe(landing) && protect(hero, landing)) {
