@@ -30,6 +30,7 @@ import java.util.Set;
 final class AutorunController implements Callback {
     private AutorunPath path;
     private int patrol = -1;
+    private Mob roamingThreat;
     private final HashSet<Item> skipped = new HashSet<>();
     private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
@@ -63,7 +64,7 @@ final class AutorunController implements Callback {
     @Override public void call() { animating = false; }
 
     boolean step(Hero hero, Level level, boolean clear, boolean combo) {
-        if (clear) patrol = -1;
+        if (clear && roamingThreat == null) patrol = -1;
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -83,6 +84,11 @@ final class AutorunController implements Callback {
         }
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
         path.prepare(hero);
+        Mob mobile = path.mobileThreat();
+        if (mobile != null) roamingThreat = mobile;
+        else if (roamingThreat != null && (!roamingThreat.isAlive()
+                || !level.mobs.contains(roamingThreat)
+                || !cannotFight(hero, roamingThreat))) roamingThreat = null;
         if (hero.pos == from) {
             // A native interruption can cancel a continuation before it moves.
             // Retry through the ordinary controller before blocking the tile.
@@ -93,20 +99,26 @@ final class AutorunController implements Callback {
         motionContinued = false;
         from = -1;
         if (!protect(hero, hero.pos)) return false;
-        // An immediate threat that cannot be fought takes priority over loot and combat.
-        if (path.dangerous(hero.pos)) {
+        // On a locked floor, an attackable stationary objective may be the
+        // only way to end a faster mobile foe's invulnerability. Once in
+        // reach, allow ordinary combat rather than fleeing it forever.
+        Mob objective = path.mobileDanger(hero.pos) ? target(hero, level) : null;
+        boolean fightObjective = level.locked && objective != null
+                && Char.hasProp(objective, Char.Property.IMMOVABLE)
+                && hero.canAttack(objective) && !path.hazard(hero.pos);
+        if (path.dangerous(hero.pos) && !fightObjective) {
             path.discardRoute();
             opponent = null;
             path.allowTraps(false);
             path.allowBlobs(false);
-            int escape = path.escape(hero.pos);
+            int escape = evade(hero, objective);
             if (escape < 0 && path.hasBlobs()) {
                 path.allowBlobs(true);
-                escape = path.escape(hero.pos);
+                escape = evade(hero, objective);
             }
             if (escape < 0) {
                 path.allowTraps(true);
-                escape = path.escape(hero.pos);
+                escape = evade(hero, objective);
             }
             if (escape >= 0) return walk(hero, escape);
             if (flashRetreat(hero)) return true;
@@ -227,7 +239,7 @@ final class AutorunController implements Callback {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
-            if (!clear) return patrol(hero);
+            if (!clear || (level.locked && roamingThreat != null)) return patrol(hero);
             GLog.w(level.locked ? "Autorun stopped: floor remains locked."
                     : "Autorun stopped: no usable route to the up stairs.");
             return false;
@@ -269,6 +281,14 @@ final class AutorunController implements Callback {
         if (rescueLoot(hero, level, false)) return true;
         GLog.w("Autorun stopped: no usable route to the down stairs.");
         return false;
+    }
+
+    private int evade(Hero hero, Mob objective) {
+        if (path.mobileDanger(hero.pos)) {
+            int step = path.evade(hero.pos, objective);
+            if (step >= 0) return step;
+        }
+        return path.escape(hero.pos);
     }
 
     // Explore and collect first; with Clear disabled, farm on the current

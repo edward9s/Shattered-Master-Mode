@@ -43,8 +43,9 @@ final class AutorunPath {
     private boolean wasRooted;
     private int progress, lastPosition = -1;
     private final boolean[] occupied;
-    private final boolean[] danger, searched;
+    private final boolean[] danger, fixedDanger, searched;
     private final int[] escapeQueue, escapeFirst;
+    private int evadeGoal = -1;
     private final ArrayList<Mob> threats = new ArrayList<>();
     private final int[] offsets;
     int size;
@@ -90,6 +91,7 @@ final class AutorunPath {
         blockedOccupied = new boolean[n];
         occupied = new boolean[n];
         danger = new boolean[n];
+        fixedDanger = new boolean[n];
         searched = new boolean[n];
         escapeQueue = new int[n];
         escapeFirst = new int[n];
@@ -108,6 +110,7 @@ final class AutorunPath {
             if (trap.active) { hasTraps = true; break; }
         }
         Arrays.fill(danger, false);
+        Arrays.fill(fixedDanger, false);
         Arrays.fill(occupied, false);
         threats.clear();
         for (Blob blob : level.blobs.values()) {
@@ -128,13 +131,16 @@ final class AutorunPath {
                         || mob.attackSkill(hero) <= 0 || mob.fieldOfView == null
                         || mob.fieldOfView.length != danger.length) continue;
                 for (int p = 0; p < danger.length; p++) {
-                    if (level.map[p] == EMPTY_SP && mob.fieldOfView[p]) danger[p] = true;
+                    if (level.map[p] == EMPTY_SP && mob.fieldOfView[p]) danger[p] = fixedDanger[p] = true;
                 }
             } else if (mob.state != mob.SLEEPING) {
                 threats.add(mob);
                 for (int offset : offsets) {
                     int p = mob.pos + offset;
-                    if (p >= 0 && p < danger.length && level.distance(p, mob.pos) == 1) danger[p] = true;
+                    if (p >= 0 && p < danger.length && level.distance(p, mob.pos) == 1) {
+                        danger[p] = true;
+                        if (Char.hasProp(mob, Char.Property.IMMOVABLE)) fixedDanger[p] = true;
+                    }
                 }
             }
         }
@@ -237,6 +243,66 @@ final class AutorunPath {
 
     boolean dangerous(int p) { return danger[p]; }
     void discardRoute() { remaining = 0; }
+
+    Mob mobileThreat() {
+        for (Mob mob : threats) {
+            if (!Char.hasProp(mob, Char.Property.IMMOVABLE)) return mob;
+        }
+        evadeGoal = -1;
+        return null;
+    }
+
+    boolean mobileDanger(int cell) {
+        return danger[cell] && !fixedDanger[cell];
+    }
+
+    // Route away from immediate danger, then continue towards a meaningful
+    // safe goal instead of selecting the nearest escape cell on every turn.
+    // Never enter a threatened cell again after reaching safety.
+    int evade(int start, Mob objective) {
+        Arrays.fill(escapeFirst, -1);
+        escapeQueue[0] = start;
+        escapeFirst[start] = start;
+        distance[start] = 0;
+        int count = 1, approach = -1, frontier = -1, far = -1;
+        for (int i = 0; i < count; i++) {
+            int p = escapeQueue[i];
+            if (p != start && !danger[p]) {
+                if (objective != null && level.distance(p, objective.pos) == 1) {
+                    approach = p;
+                    break;
+                }
+                if (frontier < 0 && frontier(p)) frontier = p;
+                if (far < 0 || distance[p] > distance[far]) far = p;
+            }
+            for (int offset : offsets) {
+                int q = p + offset;
+                if (q < 0 || q >= danger.length || escapeFirst[q] >= 0
+                        || level.distance(p, q) != 1 || !known(q) || occupied[q]
+                        || blocked[q] || fixedDanger[q] || !baseSafe(q) || locked(q)) continue;
+                if (danger[q] && !danger[p]) continue;
+                boolean closer = false;
+                if (danger[p]) {
+                    for (Mob threat : threats) {
+                        if (level.distance(p, threat.pos) <= 1
+                                && level.distance(q, threat.pos) < level.distance(p, threat.pos)) {
+                            closer = true;
+                            break;
+                        }
+                    }
+                }
+                if (closer) continue;
+                escapeFirst[q] = p == start ? q : escapeFirst[p];
+                distance[q] = distance[p] + 1;
+                escapeQueue[count++] = q;
+            }
+        }
+        if (approach >= 0) evadeGoal = approach;
+        else if (evadeGoal == start || evadeGoal < 0
+                || escapeFirst[evadeGoal] < 0 || danger[evadeGoal])
+            evadeGoal = frontier >= 0 ? frontier : far;
+        return evadeGoal < 0 ? -1 : escapeFirst[evadeGoal];
+    }
 
     // Escape by the shortest passable route, without stepping closer to
     // an invulnerable mobile enemy. If already inside a threatened floor,

@@ -364,6 +364,48 @@ public class AutorunTest {
         level.map[23] = previous;
     }
 
+    private static void testMobileInvulnerability(Level level, Hero hero) {
+        Rat boss = new Rat() {
+            @Override public boolean isInvulnerable(Class effect) { return true; }
+        };
+        boss.HP = boss.HT = 10;
+        boss.pos = 22;
+        boss.state = boss.HUNTING;
+        level.mobs.add(boss);
+        hero.pos = 23;
+        boolean locked = level.locked;
+        level.locked = true;
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 24;
+        hero.pos = 24;
+        // No visible attackable enemy, but Clear must keep moving on the
+        // locked floor even when the mobile threat has fallen out of sight.
+        boolean visible = level.heroFOV[22];
+        level.heroFOV[22] = false;
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        level.heroFOV[22] = visible;
+
+        Rat objective = new Rat() {
+            { properties.add(Property.IMMOVABLE); }
+        };
+        objective.HP = objective.HT = 10;
+        objective.pos = 26;
+        objective.state = objective.HUNTING;
+        level.mobs.add(objective);
+        boss.pos = 24;
+        hero.pos = 25;
+        controller = new AutorunController();
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Attack
+                && ((HeroAction.Attack) hero.curAction).target == objective;
+        level.mobs.remove(objective);
+        level.mobs.remove(boss);
+        level.locked = locked;
+        hero.pos = 24;
+    }
+
     private static void testTemporaryBlock(Level level, Hero hero) {
         hero.pos = 24;
         AutorunPath path = new AutorunPath(level);
@@ -910,6 +952,7 @@ public class AutorunTest {
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
         testAffect(hero);
         testAvoidance(level, hero);
+        testMobileInvulnerability(level, hero);
         testTemporaryBlock(level, hero);
         testFireCrossing(level, hero);
         testUnreachableEnemy(level, hero);
