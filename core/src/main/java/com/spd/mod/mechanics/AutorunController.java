@@ -21,11 +21,15 @@ import com.watabou.utils.Callback;
 
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 /** One decision per native input opportunity. A new scene or Run resets all deferrals. */
 final class AutorunController implements Callback {
     private AutorunPath path;
     private final HashSet<Item> skipped = new HashSet<>();
+    private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
     private boolean retried;
     private final AutorunKeys keys = new AutorunKeys();
@@ -208,17 +212,22 @@ final class AutorunController implements Callback {
         if (!clear || level.locked || returning) {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
+            if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
             if (clear) GLog.w(level.locked ? "Autorun stopped: floor remains locked."
                     : "Autorun stopped: no usable route to the up stairs.");
             return false;
         }
         if (pendingKey(level)) {
+            if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
+            if (rescueLoot(hero, level, false)) return true;
             GLog.w("Autorun stopped: a floor key could not be collected.");
             return false;
         }
         if (shop.pendingBag(hero, level)) {
+            if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
+            if (rescueLoot(hero, level, false)) return true;
             GLog.w("Autorun stopped: a shop bag must be purchased before descending.");
             return false;
         }
@@ -242,6 +251,7 @@ final class AutorunController implements Callback {
         }
         if (returnFromFlash(hero, level)) return true;
         if (leaveHazard(hero)) return true;
+        if (rescueLoot(hero, level, false)) return true;
         GLog.w("Autorun stopped: no usable route to the down stairs.");
         return false;
     }
@@ -483,6 +493,47 @@ final class AutorunController implements Callback {
             }
         }
         return false;
+    }
+
+    // The ordinary Loot implementation deliberately leaves shop stock and
+    // locked containers untouched. Only consider items it can actually remove
+    // and that obstruct a required objective, not arbitrary leftover loot.
+    static boolean lootBlocker(Hero hero, Level level, Heap heap, Item item, boolean up) {
+        if (item == null || !(heap.seen || level.heroFOV[heap.pos])) return false;
+        int stairs = up ? level.entrance() : level.exit();
+        if (heap.type == Heap.Type.FOR_SALE) {
+            Item stock = heap.items.peekLast();
+            return item != stock && !up && AutorunShop.missingBag(hero, stock);
+        }
+        if (!ModLoot.Collect.isCollectable(heap.type)) return false;
+        return heap.pos == stairs || (!up && item instanceof Key
+                && ((Key) item).depth == Dungeon.depth);
+    }
+
+    private boolean rescueLoot(Hero hero, Level level, boolean up) {
+        ModLootStorage storage = AutorunInventory.preferredStorage(hero);
+        if (storage == null) return false;
+        boolean fresh = false;
+        for (Heap heap : level.heaps.valueList()) {
+            for (Item item : heap.items) {
+                if (lootBlocker(hero, level, heap, item, up) && rescueTried.add(item))
+                    fresh = true;
+            }
+        }
+        if (!fresh) return false;
+
+        GLog.i("Autorun: using Loot as a last resort for blocked floor objectives.");
+        storage.loot(hero);
+        // Keys picked by Loot bypass the ordinary pickup bookkeeping.
+        keys.reset();
+        java.util.Arrays.fill(deferred, false);
+        path.discardRoute();
+        pickup = null;
+        retried = false;
+        attempted = -1;
+        // Native Loot may have issued pickup actions; re-evaluate on the next
+        // ready opportunity. The same remaining blocker cannot trigger again.
+        return true;
     }
 
     private boolean pendingKey(Level level) {

@@ -89,6 +89,29 @@ public class AutorunTest {
         level.passable[24] = true;
     }
 
+    private static void testLootRescuePolicy(Level level, Hero hero) {
+        Heap heap = new Heap();
+        heap.pos = 22;
+        Item ordinary = new Item();
+        Item key = new IronKey(Dungeon.depth);
+        assert !AutorunController.lootBlocker(hero, level, heap, ordinary, false);
+        assert AutorunController.lootBlocker(hero, level, heap, key, false);
+        assert !AutorunController.lootBlocker(hero, level, heap, key, true);
+        heap.type = Heap.Type.LOCKED_CHEST;
+        assert !AutorunController.lootBlocker(hero, level, heap, key, false);
+        heap.type = Heap.Type.HEAP;
+        heap.pos = level.exit();
+        assert AutorunController.lootBlocker(hero, level, heap, ordinary, false);
+        heap.pos = level.entrance();
+        assert AutorunController.lootBlocker(hero, level, heap, ordinary, true);
+        heap.type = Heap.Type.FOR_SALE;
+        Bag stock = new Bag() { };
+        heap.items.add(ordinary);
+        heap.items.add(stock);
+        assert AutorunController.lootBlocker(hero, level, heap, ordinary, false);
+        assert !AutorunController.lootBlocker(hero, level, heap, stock, false);
+    }
+
     private static void testShop(Level level, Hero hero) {
         int gold = Dungeon.gold;
         hero.pos = 24;
@@ -795,6 +818,7 @@ public class AutorunTest {
         assert AutorunRanged.wand(new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfFireblast());
         testRing(hero);
         testShop(level, hero);
+        testLootRescuePolicy(level, hero);
         testEquipment(hero);
         testSalePolicy(hero);
         testStrength(hero);
