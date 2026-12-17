@@ -18,12 +18,13 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.traps.Trap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import com.watabou.utils.Random;
 
 /** One breadth-first scan shared by all goals. No changes to SPD's global PathFinder. */
 final class AutorunPath {
     final Level level;
     final int[] cells;
-    private final int[] parent;
+    private final int[] parent, distance;
     private final boolean[] edges;
     private final int[] doors, stands;
     private final ArrayList<Blob> hazards = new ArrayList<>();
@@ -72,6 +73,7 @@ final class AutorunPath {
         int n = level.length(), w = level.width();
         cells = new int[n];
         parent = new int[n];
+        distance = new int[n];
         edges = new boolean[n];
         doors = new int[n];
         stands = new int[n];
@@ -316,6 +318,7 @@ final class AutorunPath {
         Arrays.fill(occupied, false);
         for (Mob mob : level.mobs) occupied[mob.pos] = true;
         parent[start] = start;
+        distance[start] = 0;
         cells[0] = start;
         size = 1;
         surveyed[start] = true;
@@ -343,10 +346,27 @@ final class AutorunPath {
                     continue;
                 }
                 parent[q] = p;
+                distance[q] = distance[p] + 1;
                 cells[size++] = q;
             }
             edges[p] = !surveyed[p] && edge;
         }
+    }
+
+    // Called after a safe BFS. Prefer a destination at least three moves
+    // away, or two if that is all the floor permits. Never shuttle one cell.
+    int patrol(int start, int previous) {
+        if (previous >= 0 && previous != start && reached(previous)
+                && level.visited[previous] && safe(previous)) return previous;
+        int far = -1, near = -1, farCount = 0, nearCount = 0;
+        for (int i = 1; i < size; i++) {
+            int cell = cells[i];
+            if (!level.visited[cell] || distance[cell] < 2) continue;
+            if (distance[cell] >= 3) {
+                if (Random.Int(++farCount) == 0) far = cell;
+            } else if (Random.Int(++nearCount) == 0) near = cell;
+        }
+        return far >= 0 ? far : near;
     }
 
     boolean reached(int p) { return parent[p] >= 0; }

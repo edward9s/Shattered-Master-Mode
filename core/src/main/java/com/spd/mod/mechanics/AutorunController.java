@@ -2,6 +2,7 @@ package com.spd.mod.mechanics;
 
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction;
@@ -27,10 +28,8 @@ import java.util.Set;
 
 /** One decision per native input opportunity. A new scene or Run resets all deferrals. */
 final class AutorunController implements Callback {
-    enum Result { ACTED, IDLE, STOP }
-
     private AutorunPath path;
-    private boolean idle;
+    private int patrol = -1;
     private final HashSet<Item> skipped = new HashSet<>();
     private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
@@ -62,14 +61,8 @@ final class AutorunController implements Callback {
 
     @Override public void call() { animating = false; }
 
-    Result tick(Hero hero, Level level, boolean clear, boolean combo) {
-        if (step(hero, level, clear, combo)) return Result.ACTED;
-        return idle ? Result.IDLE : Result.STOP;
-    }
-
-    // True means an action was started (or its animation is still pending).
     boolean step(Hero hero, Level level, boolean clear, boolean combo) {
-        idle = false;
+        if (clear) patrol = -1;
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -232,9 +225,9 @@ final class AutorunController implements Callback {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
-            if (clear) GLog.w(level.locked ? "Autorun stopped: floor remains locked."
+            if (!clear) return patrol(hero);
+            GLog.w(level.locked ? "Autorun stopped: floor remains locked."
                     : "Autorun stopped: no usable route to the up stairs.");
-            else if (!path.hazard(hero.pos)) idle = true;
             return false;
         }
         if (pendingKey(level)) {
@@ -274,6 +267,26 @@ final class AutorunController implements Callback {
         if (rescueLoot(hero, level, false)) return true;
         GLog.w("Autorun stopped: no usable route to the down stairs.");
         return false;
+    }
+
+    // Explore and collect first; with Clear disabled, farm on the current
+    // floor afterwards. Retain a reachable patrol goal rather than picking
+    // a new direction at every step.
+    private boolean patrol(Hero hero) {
+        path.allowTraps(false);
+        path.allowBlobs(false);
+        path.scan(hero.pos);
+        patrol = path.patrol(hero.pos, patrol);
+        if (patrol >= 0 && !hero.rooted) return move(hero, patrol);
+        if (!path.safe(hero.pos)) {
+            GLog.w("Autorun stopped: no safe patrol or waiting cell.");
+            return false;
+        }
+        // Like Blast PD, advance a native turn if there is no meaningful
+        // safe route. This lets enemies move/spawn and temporary hazards expire.
+        hero.curAction = null;
+        hero.spendAndNext(Actor.TICK);
+        return true;
     }
 
     /** Called inside Hero.act, before native observation and action dispatch.

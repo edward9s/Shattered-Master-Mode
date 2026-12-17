@@ -74,7 +74,7 @@ public class AutorunTest {
         assert hero.curAction instanceof HeroAction.Unlock && hero.curAction.dst == 24;
         Notes.reset();
         ability.detach();
-        assert !new AutorunController().step(hero, level, false, false);
+        assert new AutorunController().step(hero, level, false, false);
         assert ability.attachTo(hero);
         AutorunController controller = new AutorunController();
         loot.type = Heap.Type.CHEST;
@@ -84,7 +84,7 @@ public class AutorunTest {
         assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
         level.heaps.remove(25);
         assert controller.step(hero, level, false, false) && hero.pos == 23;
-        assert level.map[24] == door && !controller.step(hero, level, false, false);
+        assert level.map[24] == door && controller.step(hero, level, false, false);
         level.map[24] = Terrain.EMPTY;
         level.passable[24] = true;
     }
@@ -183,6 +183,46 @@ public class AutorunTest {
         hero.ready = ready;
     }
 
+    private static void testPatrol(Level level, Hero hero) {
+        hero.pos = 22;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.scan(hero.pos);
+        int goal = path.patrol(hero.pos, -1);
+        assert goal == 25 || goal == 26;
+        hero.pos = 23;
+        path.prepare(hero);
+        path.scan(hero.pos);
+        assert path.patrol(hero.pos, goal) == goal;
+
+        hero.pos = 22;
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 23;
+        hero.pos = 23;
+        Heap loot = new Heap();
+        loot.pos = 22;
+        loot.items.add(new IronKey(Dungeon.depth));
+        level.heaps.put(22, loot);
+        assert controller.step(hero, level, false, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 22;
+        level.heaps.remove(22);
+        hero.pos = 24;
+        controller = new AutorunController();
+        assert controller.step(hero, level, false, false);
+        assert hero.curAction instanceof HeroAction.Move;
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+
+        hero.pos = 22;
+        level.pit[23] = true;
+        float cooldown = hero.cooldown();
+        assert new AutorunController().step(hero, level, false, false);
+        assert hero.curAction == null && hero.cooldown() > cooldown;
+        level.pit[23] = false;
+        hero.pos = 24;
+    }
+
     private static void testRoute(Level level, Hero hero) {
         Heap loot = new Heap();
         loot.pos = 26;
@@ -202,7 +242,7 @@ public class AutorunTest {
                 assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
             } else if (scenario == 1) {
                 level.pit[24] = true;
-                assert !controller.step(hero, level, false, false);
+                assert controller.step(hero, level, false, false);
                 level.pit[24] = false;
             } else if (scenario == 2) {
                 Heap key = new Heap();
@@ -557,7 +597,7 @@ public class AutorunTest {
         hero.pos = 25;
         assert controller.step(hero, level, false, false) && hero.curAction.dst == 24;
         hero.pos = 24;
-        assert !controller.step(hero, level, false, false);
+        assert controller.step(hero, level, false, false);
         assert new AutorunController().step(hero, level, true, false) && hero.curAction.dst == 25;
         Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
         level.blobs.clear();
@@ -862,25 +902,7 @@ public class AutorunTest {
         testGas(level, hero);
         testRoute(level, hero);
         testMotion(level, hero);
-        hero.curAction = null;
-        AutorunController idleController = new AutorunController();
-        float idleCooldown = hero.cooldown();
-        assert idleController.tick(hero, level, false, false) == AutorunController.Result.IDLE;
-        assert hero.curAction == null && hero.cooldown() == idleCooldown;
-        assert idleController.tick(hero, level, false, false) == AutorunController.Result.IDLE;
-        Heap newLoot = new Heap();
-        newLoot.pos = 25;
-        newLoot.items.add(new Item());
-        level.heaps.put(25, newLoot);
-        assert idleController.tick(hero, level, false, false) == AutorunController.Result.ACTED;
-        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
-        level.heaps.remove(25);
-        hero.curAction = null;
-        idleController = new AutorunController();
-        assert idleController.tick(hero, level, false, false) == AutorunController.Result.IDLE;
-        assert idleController.tick(hero, level, true, false) == AutorunController.Result.ACTED;
-        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
-        assert !new AutorunController().step(hero, level, false, false);
+        testPatrol(level, hero);
         assert new AutorunController().step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
 
@@ -888,7 +910,7 @@ public class AutorunTest {
         assert new AutorunController().step(hero, level, false, false);
         assert hero.curAction.dst == 23;
         level.pit[23] = true;
-        assert !new AutorunController().step(hero, level, false, false);
+        assert new AutorunController().step(hero, level, false, false);
         level.pit[23] = false;
         Heap heap = new Heap();
         heap.pos = 25;
