@@ -33,6 +33,7 @@ python inject_jar.py TARGET.jar --ankh-only
 - `ModForceHit` 才擁有 selected hit-check capability；`ModInstantKill` 不再依賴它。已知 direct ABI 依方法是否存在且可安全 patch 來採用：先 `Char.hit(Char, Char, float, boolean)`，再舊版 `Char.hit(Char, Char, boolean)`。只有兩種 direct ABI 都不存在時，才從 terminal `Char.attack()` structural trace 唯一可辨識的 static boolean helper。source、APK、JAR 都採相同 direct-first 規則；有歧義時 fail closed。
 - `ModAssassinate`：完整 runtime UI / combat dependency closure 相容時才加入。側邊 Tag 與 map long-press layer 都在 runtime 自行掛載，不需要額外 patch `GameScene` 或 `Char`。
 - `ModAutorun`：只對英雄生效。Run、Clear 與 Combo 隨角色存檔。Combo 預設關閉，只控制自動暗殺，與瞬移分離。透過共用介面 `ModAutoAttack` 使用已啟用的暗殺與閃現，注入時兩個選配 Buff 各自驗證。執行時無法確認地圖輸入模式就停止。
+- Autorun 飾品煉金是執行期選用能力：以反射解析原生觸媒、持久化候選清單、配方、生成器與能量介面，不直接依賴飾品或煉金箱類別，也不修改宿主煉金類別。介面缺失時僅停用此操作；煉金箱介面不相容時仍可使用已知煉金壺。
 - `ModEnemySurge`：gameplay + 設定視窗 dependency closure 相容時才加入。不需要額外 patch 敵人生成流程。新版 Level API 以 runtime reflection 使用 `mobLimit()` / `mobCount()` / `spawnMob(...)`；Ark/舊 fork 若沒有這些 helper，改用 `nMobs()`、既有 `mobs` 集合，以及 `createMob()` + `randomRespawnCell(...)`。因此 optional compatibility 不得硬連結只存在於新版 SPD 的 spawn helper。Source build、APK、JAR 都直接使用 `BuffIndicator` click bridge；舊的 Enemy Surge transparent overlay 已移除。
 
 六者都可透過 Debug Console 的 `affect ModParryRiposte` / `affect ModInstantKill` / `affect ModForceHit` / `affect ModAssassinate` / `affect ModAutorun` / `affect ModEnemySurge` 套用。最小注入仍不安裝完整 SMM 選單。

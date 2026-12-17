@@ -273,7 +273,7 @@ public class AutorunTest {
         level.heaps.remove(26);
     }
 
-    private static void testTrinketPolicy(Level level) {
+    private static void testTrinketPolicy(Level level, Hero hero) throws Exception {
         Item fallback = new Item();
         Item lower = new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.MimicTooth();
         Item higher = new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.PetrifiedSeed();
@@ -288,6 +288,38 @@ public class AutorunTest {
         assert !AutorunTrinket.knownPot(level, Terrain.ALCHEMY);
         level.mapped[22] = true;
         assert AutorunTrinket.knownPot(level, Terrain.ALCHEMY);
+        // Reuse a catalyst's persisted native offers. No generator draws, extra fuel
+        // or GUI interaction are needed to verify conversion and upgrade.
+        com.shatteredpixel.shatteredpixeldungeon.items.trinkets.TrinketCatalyst catalyst =
+                new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.TrinketCatalyst();
+        java.lang.reflect.Field offers = catalyst.getClass().getDeclaredField("rolledTrinkets");
+        offers.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<Item> rolled = (List<Item>) offers.get(catalyst);
+        rolled.add(lower);
+        rolled.add(higher);
+        rolled.add(new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.SaltCube());
+        rolled.add(new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.FerretTuft());
+        Bag pack = hero.belongings.backpack;
+        pack.items.add(catalyst);
+        int oldEnergy = Dungeon.energy;
+        int oldCrafted = com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted;
+        Dungeon.energy = 5;
+        AutorunTrinket operation = new AutorunTrinket();
+        assert !operation.manage(hero, level);
+        assert pack.contains(catalyst) && Dungeon.energy == 5;
+        Dungeon.energy = 12;
+        assert operation.manage(hero, level);
+        assert !pack.contains(catalyst) && pack.contains(higher) && Dungeon.energy == 6;
+        assert higher.level() == 0;
+        assert operation.manage(hero, level);
+        Item upgraded = hero.belongings.getItem(higher.getClass());
+        assert upgraded != null && upgraded.level() == 1 && Dungeon.energy == 0;
+        assert !operation.manage(hero, level);
+        assert com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted == oldCrafted + 2;
+        pack.items.clear();
+        Dungeon.energy = oldEnergy;
+        com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted = oldCrafted;
         level.map[22] = old;
         level.heroFOV[22] = visible;
         level.visited[22] = visited;
@@ -355,7 +387,7 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testEquipment(hero);
-        testTrinketPolicy(level);
+        testTrinketPolicy(level, hero);
         testGas(level, hero);
         testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false, false);

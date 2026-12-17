@@ -10,6 +10,7 @@ import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -19,10 +20,15 @@ final class AutorunTrinket {
             "PetrifiedSeed", "ShardOfOblivion", "ParchmentScrap", "MimicTooth",
             "CrackedSpyglass", "SaltCube", "FerretTuft"
     };
-    private static final String ITEMS = Item.class.getPackage().getName() + ".";
-    private static final String ROOT = Dungeon.class.getPackage().getName() + ".";
+    private static final String ITEMS = prefix(Item.class);
+    private static final String ROOT = prefix(Dungeon.class);
     private static final Api API = load();
     private static boolean disabled;
+
+    private static String prefix(Class<?> type) {
+        String name = type.getName();
+        return name.substring(0, name.lastIndexOf('.') + 1);
+    }
 
     private static Class<?> type(String name) throws ClassNotFoundException {
         return Class.forName(name, false, Item.class.getClassLoader());
@@ -40,6 +46,20 @@ final class AutorunTrinket {
             throws ReflectiveOperationException {
         Method m = owner.getMethod(name, args);
         if (!result.isAssignableFrom(m.getReturnType())) throw new NoSuchMethodException(name);
+        return m;
+    }
+
+    private static Field staticField(Class<?> owner, String name, Class<?> expected)
+            throws ReflectiveOperationException {
+        Field f = field(owner, name, expected);
+        if (!Modifier.isStatic(f.getModifiers())) throw new NoSuchFieldException(name);
+        return f;
+    }
+
+    private static Method staticMethod(Class<?> owner, String name, Class<?> result, Class<?>... args)
+            throws ReflectiveOperationException {
+        Method m = method(owner, name, result, args);
+        if (!Modifier.isStatic(m.getModifiers())) throw new NoSuchMethodException(name);
         return m;
     }
 
@@ -93,9 +113,11 @@ final class AutorunTrinket {
             else if (API.trinket.isInstance(item)) trinket = item;
         }
         if (catalyst == null && trinket == null) return false;
+        Item input = catalyst != null ? catalyst : trinket;
+        if (!hero.belongings.backpack.contains(input)) return false;
         Plan plan;
         try {
-            plan = API.plan(hero, level, catalyst != null ? catalyst : trinket);
+            plan = API.plan(hero, level, input);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             disabled = true;
             GLog.w("Autorun: trinket planning failed; feature disabled: " + e);
@@ -202,20 +224,20 @@ final class AutorunTrinket {
             upgrade = new Recipe(type(trinket.getName() + "$UpgradeTrinket"));
             offers = field(catalyst, "rolledTrinkets", List.class);
             Class<?> window = type(catalyst.getName() + "$WndTrinket");
-            offerCount = field(window, "NUM_TRINKETS", int.class).getInt(null);
+            offerCount = staticField(window, "NUM_TRINKETS", int.class).getInt(null);
             if (offerCount <= 0) throw new IllegalStateException("Invalid native offer count");
             Class<?> generator = type(ITEMS + "Generator");
             Class<?> categories = type(generator.getName() + "$Category");
             category = categories.getField("TRINKET").get(null);
-            random = method(generator, "random", Item.class, categories);
+            random = staticMethod(generator, "random", Item.class, categories);
             pot = Terrain.class.getField("ALCHEMY").getInt(null);
-            energy = field(Dungeon.class, "energy", int.class);
+            energy = staticField(Dungeon.class, "energy", int.class);
             crystal = type(ITEMS + "EnergyCrystal").asSubclass(Item.class);
             Class<?> catalog = type(ROOT + "journal.Catalog");
-            countUse = method(catalog, "countUse", void.class, Class.class);
-            countUses = method(catalog, "countUses", void.class, Class.class, int.class);
-            crafted = field(type(ROOT + "Statistics"), "itemsCrafted", int.class);
-            badges = method(type(ROOT + "Badges"), "validateItemsCrafted", void.class);
+            countUse = staticMethod(catalog, "countUse", void.class, Class.class);
+            countUses = staticMethod(catalog, "countUses", void.class, Class.class, int.class);
+            crafted = staticField(type(ROOT + "Statistics"), "itemsCrafted", int.class);
+            badges = staticMethod(type(ROOT + "Badges"), "validateItemsCrafted", void.class);
             toolkit = Toolkit.load();
         }
 
@@ -274,8 +296,11 @@ final class AutorunTrinket {
             if (energy.getInt(null) != plan.energy) throw new IllegalStateException("Energy changed during recipe");
             if (plan.kit != null && (Integer) toolkit.available.invoke(plan.kit) != plan.portable)
                 throw new IllegalStateException("Toolkit energy changed during recipe");
-            if (plan.input.detachAll(hero.belongings.backpack) != plan.input)
+            if (!hero.belongings.backpack.contains(plan.input))
                 throw new IllegalStateException("Recipe input disappeared");
+            plan.input.detachAll(hero.belongings.backpack);
+            if (hero.belongings.backpack.contains(plan.input))
+                throw new IllegalStateException("Recipe input was not detached");
             int globalCost = plan.cost;
             if (plan.kit != null) globalCost = (Integer) toolkit.consume.invoke(plan.kit, plan.cost);
             if (globalCost != Math.max(0, plan.cost - plan.portable) || globalCost > plan.energy)
