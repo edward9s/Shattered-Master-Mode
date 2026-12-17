@@ -567,6 +567,18 @@ final class AutorunController implements Callback {
     }
 
     private boolean walk(Hero hero, int cell) {
+        // Ordinary routing already had priority. If the chosen protected
+        // route enters a trap, try flashing over it before applying buffs.
+        // This is movement, independent of Combo, not a remote excursion.
+        if (!path.level.locked && path.trapped(cell)) {
+            ModAutoAttack ability = ability(hero);
+            int landing = ability == null ? -1 : path.trapLanding(cell);
+            if (landing >= 0 && ability.flash(landing)) {
+                path.discardRoute();
+                path.surveyed[landing] = true;
+                return true;
+            }
+        }
         if (!protect(hero, cell)) return false;
         from = hero.pos;
         next = cell;

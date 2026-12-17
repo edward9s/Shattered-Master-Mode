@@ -223,6 +223,10 @@ public class AutorunTest {
         path.allowTraps(true);
         path.scan(hero.pos);
         assert path.reached(26) && path.route(hero.pos, 26) == cell;
+        assert path.trapLanding(cell) == 26;
+        path.scan(hero.pos);
+        assert path.route(hero.pos, cell) == cell;
+        assert path.trapLanding(cell) == -1;
         assert path.protect(hero, cell);
         assert hero.flying && hero.isImmune(com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Electricity.class);
         Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Levitation.class);
@@ -232,6 +236,40 @@ public class AutorunTest {
         level.passable[cell] = passable;
         level.avoid[cell] = avoid;
         level.solid[cell] = solid;
+    }
+
+    private static void testTrapFlash(Level level, Hero hero) {
+        int cell = 23;
+        int old = level.map[cell];
+        boolean passable = level.passable[cell], avoid = level.avoid[cell], solid = level.solid[cell];
+        com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap trap =
+                new com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap();
+        trap.pos = cell;
+        trap.active = true;
+        level.traps.put(cell, trap);
+        level.map[cell] = Terrain.TRAP;
+        level.passable[cell] = false;
+        level.avoid[cell] = true;
+        level.solid[cell] = false;
+        hero.pos = 22;
+        Rat rat = new Rat();
+        rat.pos = 26;
+        rat.state = rat.HUNTING;
+        level.mobs.add(rat);
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        assert new AutorunController().step(hero, level, false, false);
+        assert ability.flashed == 24 && hero.pos == 24 && ability.strikes == 0;
+        assert hero.buff(com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Levitation.class) == null;
+        assert hero.buff(com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class) == null;
+        ability.detach();
+        level.mobs.remove(rat);
+        level.traps.remove(cell);
+        level.map[cell] = old;
+        level.passable[cell] = passable;
+        level.avoid[cell] = avoid;
+        level.solid[cell] = solid;
+        hero.pos = 24;
     }
 
     private static void testExploredDoor(Level level, Hero hero) {
@@ -619,6 +657,7 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testMimic(level, hero);
         testTrapRoute(level, hero);
+        testTrapFlash(level, hero);
         testExploredDoor(level, hero);
         testExitAfterFlash(level, hero);
         testSecretDoor(level, hero);

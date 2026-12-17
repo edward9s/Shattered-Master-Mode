@@ -331,6 +331,19 @@ final class AutorunPath {
 
     boolean hasRoute() { return remaining > 0; }
 
+    // The selected route is stored in reverse order. Only skip the
+    // contiguous trap section, and land on the next genuinely safe tile.
+    // A trap that is itself the destination still requires protection.
+    int trapLanding(int first) {
+        if (!trapped(first)) return -1;
+        for (int i = remaining - 1; i >= 0; i--) {
+            int cell = cells[i];
+            if (trapped(cell)) continue;
+            return !hazard(cell) && !blocked[cell] && canFlash(cell) ? cell : -1;
+        }
+        return -1;
+    }
+
     int resume(int start) {
         int p = cells[remaining-1];
         if (level.distance(start, p) != 1 || !safe(p)
