@@ -44,16 +44,31 @@ public class WndAutorunInfo extends WndInfoBuff {
         };
         clearCheck.checked(buff.clearEnabled());
 
+        final CheckBox comboCheck = new CheckBox("Combo") {
+            @Override protected void onClick() {
+                if (!valid(buff)) {
+                    WndAutorunInfo.this.hide();
+                    return;
+                }
+                super.onClick();
+                buff.toggleCombo();
+                checked(buff.comboEnabled());
+            }
+        };
+        comboCheck.checked(buff.comboEnabled());
+
         final Component controls = new Component() {
             @Override
             protected void layout() {
                 runCheck.setRect(x, y, width, CHECK_HEIGHT);
                 clearCheck.setRect(x, y + CHECK_HEIGHT, width, CHECK_HEIGHT);
+                comboCheck.setRect(x, y + 2 * CHECK_HEIGHT, width, CHECK_HEIGHT);
             }
         };
         controls.add(runCheck);
         controls.add(clearCheck);
-        controls.setSize(width, CHECK_HEIGHT * 2);
+        controls.add(comboCheck);
+        controls.setSize(width, CHECK_HEIGHT * 3);
 
         if (!ModWindowCompat.addToBottom(this, controls, GAP, 2)) {
             controls.setPos(0, height + GAP);

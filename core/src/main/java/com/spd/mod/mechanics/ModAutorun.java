@@ -8,6 +8,8 @@ import com.shatteredpixel.shatteredpixeldungeon.scenes.CellSelector;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.PixelScene;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Tag;
+import com.shatteredpixel.shatteredpixeldungeon.ui.BuffIndicator;
+import com.watabou.noosa.Image;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 import com.spd.mod.journal.ModRuntimeTagStack;
 import com.spd.mod.journal.WndAutorunInfo;
@@ -18,10 +20,11 @@ import com.watabou.utils.Callback;
 
 import java.lang.reflect.Field;
 
-/** Only the two user choices survive a reload. The scene owns the controller. */
+/** Only the user choices survive a reload. The scene owns the controller. */
 public class ModAutorun extends Buff {
     private boolean run;
     private boolean clear;
+    private boolean combo;
     private volatile RunTag tag;
     private volatile boolean pending;
 
@@ -39,26 +42,34 @@ public class ModAutorun extends Buff {
     }
 
     @Override public int icon() { return ModBuffIconCompat.get("HASTE"); }
+    int color() { return clear ? 0xFF4444 : run ? 0xFFFF00 : 0xFFFFFF; }
+    @Override public void tintIcon(Image icon) { icon.hardlight(color()); }
     public String name() { return "Autorun"; }
     @Override public String toString() { return name(); }
     @Override public String desc() {
         return "Hero only. Run fights, explores, tramples grass and uses keys first. "
                 + "Chests can open for free once their keys run out. "
                 + "Clear descends after exploration or ascends with the Amulet. "
-                + "Enable Assassinate for automatic strikes and flashes. "
+                + "Combo enables automatic Assassinate strikes. Enabled Assassinate can still flash to unreachable loot. "
                 + "Overflow goes to Last Stand, then ModAnkh, "
                 + "or to the next floor if neither is held. Use the side button to toggle Run.";
     }
 
     public boolean runEnabled() { return run; }
     public boolean clearEnabled() { return clear; }
+    public boolean comboEnabled() { return combo; }
+    public void toggleCombo() { combo = !combo; }
 
     public void toggleRun() {
         run = !run;
+        if (target != null) BuffIndicator.refreshHero();
         if (tag != null) tag.controller = null;
     }
 
-    public void toggleClear() { clear = !clear; }
+    public void toggleClear() {
+        clear = !clear;
+        if (target != null) BuffIndicator.refreshHero();
+    }
 
     public void openInfo() {
         if (find(target) == this) GameScene.show(new WndAutorunInfo(this));
@@ -68,12 +79,14 @@ public class ModAutorun extends Buff {
         super.storeInBundle(bundle);
         bundle.put("run", run);
         bundle.put("clear", clear);
+        bundle.put("combo", combo);
     }
 
     @Override public void restoreFromBundle(Bundle bundle) {
         super.restoreFromBundle(bundle);
         run = bundle.getBoolean("run");
         clear = bundle.getBoolean("clear");
+        combo = bundle.getBoolean("combo");
     }
 
     @Override public boolean attachTo(Char ch) {
@@ -142,6 +155,7 @@ public class ModAutorun extends Buff {
         private final ColorBlock[] play = new ColorBlock[5];
         private final ColorBlock[] pause = new ColorBlock[2];
         private AutorunController controller;
+        private int shownColor = -1;
 
         RunTag() {
             super(0x386B56);
@@ -178,6 +192,13 @@ public class ModAutorun extends Buff {
                 return;
             }
             ModRuntimeTagStack.layout();
+            int color = color();
+            if (color != shownColor) {
+                shownColor = color;
+                setColor(color == 0xFFFFFF ? 0x386B56 : color);
+                for (ColorBlock bar : play) bar.hardlight(color);
+                for (ColorBlock bar : pause) bar.hardlight(color);
+            }
             for (ColorBlock bar : play) bar.visible = !run;
             for (ColorBlock bar : pause) bar.visible = run;
             super.update();
@@ -193,7 +214,7 @@ public class ModAutorun extends Buff {
                 return;
             }
             if (controller == null) controller = new AutorunController();
-            if (!controller.step(hero, Dungeon.level, clear)) toggleRun();
+            if (!controller.step(hero, Dungeon.level, clear, combo)) toggleRun();
         }
 
         @Override public void destroy() {

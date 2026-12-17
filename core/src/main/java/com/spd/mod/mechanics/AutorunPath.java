@@ -1,5 +1,8 @@
 package com.spd.mod.mechanics;
 
+import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
+import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.NPC;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.CorrosiveGas;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Fire;
@@ -28,6 +31,9 @@ final class AutorunPath {
     final boolean[] surveyed;
     final boolean[] blocked;
     private final boolean[] occupied;
+    private final boolean[] danger, searched;
+    private final int[] escapeQueue, escapeFirst;
+    private final ArrayList<Mob> threats = new ArrayList<>();
     private final int[] offsets;
     int size;
 
@@ -39,6 +45,8 @@ final class AutorunPath {
     private static final int HERO_LOCK = terrain("HERO_LKD_DR");
     private static final int CRYSTAL_DOOR = terrain("CRYSTAL_DOOR");
     static final int DOOR = terrain("DOOR");
+    private static final int SECRET_DOOR = terrain("SECRET_DOOR");
+    private static final int EMPTY_SP = terrain("EMPTY_SP");
 
     private static int terrain(String name) {
         try {
@@ -62,6 +70,10 @@ final class AutorunPath {
         surveyed = new boolean[n];
         blocked = new boolean[n];
         occupied = new boolean[n];
+        danger = new boolean[n];
+        searched = new boolean[n];
+        escapeQueue = new int[n];
+        escapeFirst = new int[n];
         offsets = new int[]{-w, 1, w, -1, -w-1, -w+1, w-1, w+1};
     }
 
@@ -69,12 +81,94 @@ final class AutorunPath {
         return level.visited[p] || level.mapped[p] || level.heroFOV[p];
     }
 
-    void prepare() {
+    void prepare(Hero hero) {
         hazards.clear();
+        Arrays.fill(danger, false);
+        Arrays.fill(occupied, false);
+        threats.clear();
         for (Blob blob : level.blobs.values()) {
             if ((blob instanceof Fire || blob instanceof ToxicGas || blob instanceof CorrosiveGas
                     || blob instanceof ParalyticGas) && blob.cur != null) hazards.add(blob.cur);
         }
+        for (Mob mob : level.mobs) {
+            occupied[mob.pos] = true;
+            if (!mob.isAlive() || mob.invisible > 0 || !level.heroFOV[mob.pos]
+                    || mob.alignment == Char.Alignment.ALLY
+                    || !AutorunController.cannotFight(hero, mob)) continue;
+            if (mob instanceof NPC || mob.alignment != Char.Alignment.ENEMY) {
+                // Passive immovable devices with an attack and native vision
+                // can threaten special floors despite their neutral alignment.
+                if (EMPTY_SP < 0 || !Char.hasProp(mob, Char.Property.IMMOVABLE)
+                        || mob.attackSkill(hero) <= 0 || mob.fieldOfView == null
+                        || mob.fieldOfView.length != danger.length) continue;
+                for (int p = 0; p < danger.length; p++) {
+                    if (level.map[p] == EMPTY_SP && mob.fieldOfView[p]) danger[p] = true;
+                }
+            } else if (mob.state != mob.SLEEPING) {
+                threats.add(mob);
+                for (int offset : offsets) {
+                    int p = mob.pos + offset;
+                    if (p >= 0 && p < danger.length && level.distance(p, mob.pos) == 1) danger[p] = true;
+                }
+            }
+        }
+    }
+
+    boolean dangerous(int p) { return danger[p]; }
+
+    // Escape by the shortest passable route, without stepping closer to
+    // an invulnerable mobile enemy. If already inside a threatened floor,
+    // traversing it is allowed only to reach an unthreatened square.
+    int escape(int start) {
+        Arrays.fill(escapeFirst, -1);
+        escapeQueue[0] = start;
+        escapeFirst[start] = start;
+        int count = 1;
+        for (int i = 0; i < count; i++) {
+            int p = escapeQueue[i];
+            for (int offset : offsets) {
+                int q = p + offset;
+                if (q < 0 || q >= danger.length || escapeFirst[q] >= 0
+                        || level.distance(p, q) != 1 || !known(q) || occupied[q]
+                        || blocked[q] || !baseSafe(q)) continue;
+                boolean closer = false;
+                for (Mob threat : threats) {
+                    if (level.distance(q, threat.pos) < level.distance(p, threat.pos)) {
+                        closer = true;
+                        break;
+                    }
+                }
+                if (closer) continue;
+                escapeFirst[q] = p == start ? q : escapeFirst[p];
+                if (!danger[q]) return escapeFirst[q];
+                escapeQueue[count++] = q;
+            }
+        }
+        return -1;
+    }
+
+    boolean searchHere(int p) {
+        if (searched[p] || !adjacentSecret(p, true)) return false;
+        searched[p] = true;
+        return true;
+    }
+
+    int secretStand(int start) {
+        for (int i = 1; i < size; i++) {
+            int p = cells[i];
+            if (p != start && !searched[p] && adjacentSecret(p, false)) return p;
+        }
+        return -1;
+    }
+
+    private boolean adjacentSecret(int p, boolean visible) {
+        if (SECRET_DOOR < 0) return false;
+        for (int offset : offsets) {
+            int q = p + offset;
+            if (q >= 0 && q < danger.length && level.distance(p, q) == 1
+                    && level.map[q] == SECRET_DOOR && (visible ? level.heroFOV[q] : known(q))) return true;
+        }
+        return false;
     }
 
     boolean safe(int p) {
@@ -82,6 +176,10 @@ final class AutorunPath {
     }
 
     private boolean safeTerrain(int p) {
+        return !danger[p] && baseSafe(p);
+    }
+
+    private boolean baseSafe(int p) {
         if (!level.passable[p] || level.avoid[p] || level.pit[p]
                 || level.plants.get(p, null) != null) return false;
         Trap trap = level.traps.get(p, null);

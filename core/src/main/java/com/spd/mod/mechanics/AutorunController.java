@@ -28,6 +28,7 @@ final class AutorunController implements Callback {
     private Item pickup;
     private boolean retried;
     private final AutorunKeys keys = new AutorunKeys();
+    private final AutorunEquipment equipment = new AutorunEquipment();
     private boolean[] deferred;
     private int attempted = -1;
     private int returnCell = -1;
@@ -44,7 +45,7 @@ final class AutorunController implements Callback {
 
     @Override public void call() { animating = false; }
 
-    boolean step(Hero hero, Level level, boolean clear) {
+    boolean step(Hero hero, Level level, boolean clear, boolean combo) {
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -58,7 +59,14 @@ final class AutorunController implements Callback {
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
         if (hero.pos == from) path.blocked[next] = true;
         from = -1;
-        path.prepare();
+        path.prepare(hero);
+        // An immediate threat that cannot be fought takes priority over loot and combat.
+        if (path.dangerous(hero.pos)) {
+            int escape = path.escape(hero.pos);
+            if (escape >= 0) return walk(hero, escape);
+            GLog.w("Autorun stopped: no safe retreat.");
+            return false;
+        }
         Mob enemy = target(hero, level);
         if (enemy != null) {
             if (enemy != opponent || enemy.HP != hp) misses = 0;
@@ -68,7 +76,7 @@ final class AutorunController implements Callback {
                 GLog.w("Autorun stopped: attacks are not making progress.");
                 return false;
             }
-            ModAutoAttack ability = ability(hero);
+            ModAutoAttack ability = combo ? ability(hero) : null;
             if (ability != null) {
                 int landing = ability.landing(enemy);
                 if (landing >= 0 && path.safe(landing)) {
@@ -100,6 +108,7 @@ final class AutorunController implements Callback {
         }
 
         path.surveyed[hero.pos] = true;
+        if (equipment.manage(hero)) return true;
         keys.reset();
         if (attempted >= 0) {
             Heap opened = level.heaps.get(attempted, null);
@@ -141,6 +150,10 @@ final class AutorunController implements Callback {
         }
         path.scan(hero.pos);
         if (returning && !level.locked && stairs(hero, level, true, null)) return true;
+        if (path.searchHere(hero.pos)) {
+            hero.search(true);
+            return true;
+        }
 
         int loot = -1, grass = -1, frontier = -1;
         for (int i = 0; i < path.size; i++) {
@@ -189,6 +202,8 @@ final class AutorunController implements Callback {
         }
         if (grass != -1) return move(hero, grass);
         if (frontier != -1) return move(hero, frontier);
+        int stand = path.secretStand(hero.pos);
+        if (stand >= 0) return move(hero, stand);
         if (ability != null) {
             for (int p = 0; p < level.length(); p++) {
                 if (!path.reached(p) && path.known(p) && (path.grass(p) || path.frontier(p))
@@ -293,6 +308,7 @@ final class AutorunController implements Callback {
         }
         if (level.heaps.get(cell, null) != null || !hero.handle(cell)) return false;
         transitioning = true;
+        if (!up) AutorunTransition.watch();
         hero.next();
         return true;
     }
@@ -303,7 +319,7 @@ final class AutorunController implements Callback {
         for (Mob mob : level.mobs) {
             if (mob.alignment != Char.Alignment.ENEMY || mob instanceof NPC || !mob.isAlive()
                     || !level.heroFOV[mob.pos] || mob.invisible > 0 || mob.state == mob.SLEEPING
-                    || hero.isCharmedBy(mob) || mob.isInvulnerable(hero.getClass())) continue;
+                    || hero.isCharmedBy(mob) || cannotFight(hero, mob)) continue;
             int d = level.distance(hero.pos, mob.pos);
             if (d < distance || (d == distance && mob == opponent)) {
                 nearest = mob;
@@ -311,6 +327,11 @@ final class AutorunController implements Callback {
             }
         }
         return nearest;
+    }
+
+    static boolean cannotFight(Hero hero, Mob mob) {
+        return mob.isInvulnerable(hero.getClass())
+                || mob.defenseSkill(hero) >= Char.INFINITE_EVASION;
     }
 
     private boolean move(Hero hero, int goal) {
