@@ -192,7 +192,7 @@ final class AutorunPath {
     }
 
     boolean searchHere(int p) {
-        if (searched[p] || !adjacentSecret(p, true)) return false;
+        if (searched[p] || !adjacentSecret(p)) return false;
         searched[p] = true;
         return true;
     }
@@ -200,17 +200,17 @@ final class AutorunPath {
     int secretStand(int start) {
         for (int i = 1; i < size; i++) {
             int p = cells[i];
-            if (p != start && !searched[p] && adjacentSecret(p, false)) return p;
+            if (p != start && !searched[p] && adjacentSecret(p)) return p;
         }
         return -1;
     }
 
-    private boolean adjacentSecret(int p, boolean visible) {
+    private boolean adjacentSecret(int p) {
         if (SECRET_DOOR < 0) return false;
         for (int offset : offsets) {
             int q = p + offset;
             if (q >= 0 && q < danger.length && level.distance(p, q) == 1
-                    && level.map[q] == SECRET_DOOR && (visible ? level.heroFOV[q] : known(q))) return true;
+                    && level.map[q] == SECRET_DOOR) return true;
         }
         return false;
     }

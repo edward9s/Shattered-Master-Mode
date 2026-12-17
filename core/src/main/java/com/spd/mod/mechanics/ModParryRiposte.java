@@ -1,6 +1,7 @@
 package com.spd.mod.mechanics;
 
 import com.shatteredpixel.shatteredpixeldungeon.Assets;
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
@@ -120,6 +121,7 @@ public class ModParryRiposte extends Buff {
             return false;
         }
 
+        ModAttackObserver.observe(attacker, defender);
         Map<Char, Boolean> targets = PARRY_FEEDBACK_TARGETS.get();
         if (targets != null) {
             targets.remove(defender);
@@ -170,12 +172,11 @@ public class ModParryRiposte extends Buff {
         }
 
         ModParryRiposte buff = find(defender);
-        if (buff == null) {
-            return defender;
-        }
+        if (buff == null && defender != Dungeon.hero) return defender;
 
         Char attacker = directDamageAttacker(defender, src);
-        if (attacker == null) {
+        ModAttackObserver.observe(attacker, defender);
+        if (buff == null || attacker == null) {
             return defender;
         }
 

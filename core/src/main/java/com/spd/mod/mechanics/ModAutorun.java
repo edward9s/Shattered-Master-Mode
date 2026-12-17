@@ -4,6 +4,9 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
+import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
+import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.NPC;
+import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.CellSelector;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.PixelScene;
@@ -22,7 +25,8 @@ import java.lang.reflect.Field;
 
 /** Only the user choices survive a reload. The scene owns the controller. */
 public class ModAutorun extends Buff {
-    private boolean run;
+    private volatile boolean run;
+    private Attack attack;
     private boolean clear;
     private boolean combo;
     private volatile RunTag tag;
@@ -39,6 +43,37 @@ public class ModAutorun extends Buff {
             for (ModAutorun buff : ch.buffs(ModAutorun.class)) return buff;
         }
         return null;
+    }
+
+    static final class Attack {
+        final Mob mob;
+        final Level level;
+        final int cell;
+        Attack(Mob mob, Level level) {
+            this.mob = mob;
+            this.level = level;
+            this.cell = mob.pos;
+        }
+    }
+
+    /** Called only by native attack-resolution hooks, including misses. */
+    public static void recordAttack(Char attacker, Char defender) {
+        if (defender == null || defender != Dungeon.hero || !(attacker instanceof Mob)
+                || attacker instanceof NPC || attacker.alignment != Char.Alignment.ENEMY) return;
+        Level level = Dungeon.level;
+        if (level == null || !attacker.isAlive() || attacker.pos < 0 || attacker.pos >= level.length()
+                || level.heroFOV[attacker.pos] || level.distance(defender.pos, attacker.pos) <= 1) return;
+        ModAutorun buff = find(defender);
+        if (buff == null || !buff.run) return;
+        synchronized (buff) {
+            if (buff.run) buff.attack = new Attack((Mob) attacker, level);
+        }
+    }
+
+    synchronized Attack takeAttack() {
+        Attack result = attack;
+        attack = null;
+        return result;
     }
 
     @Override public int icon() { return ModBuffIconCompat.get("HASTE"); }
@@ -62,6 +97,7 @@ public class ModAutorun extends Buff {
 
     public void toggleRun() {
         run = !run;
+        takeAttack();
         if (target != null) BuffIndicator.refreshHero();
         if (tag != null) tag.controller = null;
     }

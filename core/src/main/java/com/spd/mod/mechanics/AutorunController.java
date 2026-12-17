@@ -43,6 +43,8 @@ final class AutorunController implements Callback {
     private boolean animating;
     private long started;
     private Mob opponent;
+    private ModAutorun.Attack remote;
+    private int pursuit;
     private int hp, misses;
 
     @Override public void call() { animating = false; }
@@ -117,6 +119,7 @@ final class AutorunController implements Callback {
             return false;
         }
 
+        if (pursueAttack(hero, level)) return true;
         path.surveyed[hero.pos] = true;
         if (!path.gassed(hero.pos) && path.safe(hero.pos)
                 && consumables.drinkStrength(hero)) return true;
@@ -208,6 +211,42 @@ final class AutorunController implements Callback {
         return false;
     }
 
+    /** Pursue only an observed ranged attack, never a mob's hidden movement.
+     * At most six steps per observation; an unreachable attacker cannot block Clear. */
+    private boolean pursueAttack(Hero hero, Level level) {
+        ModAutorun buff = ModAutorun.find(hero);
+        ModAutorun.Attack attack = buff == null ? null : buff.takeAttack();
+        if (attack != null) {
+            remote = attack;
+            pursuit = 6;
+        }
+        if (remote == null) return false;
+        if (remote.level != level || !remote.mob.isAlive() || !level.mobs.contains(remote.mob)
+                || remote.mob.alignment != Char.Alignment.ENEMY || hero.isCharmedBy(remote.mob)
+                || cannotFight(hero, remote.mob) || pursuit <= 0
+                || level.heroFOV[remote.cell]) {
+            remote = null;
+            return false;
+        }
+        path.allowGas(false);
+        path.scan(hero.pos);
+        int best = -1, distance = level.distance(hero.pos, remote.cell);
+        for (int i = 1; i < path.size; i++) {
+            int p = path.cells[i];
+            int d = level.distance(p, remote.cell);
+            if (d < distance) {
+                best = p;
+                distance = d;
+            }
+        }
+        if (best < 0) {
+            remote = null;
+            return false;
+        }
+        pursuit--;
+        return move(hero, best);
+    }
+
     private int approach(Hero hero, Level level, Mob enemy) {
         path.scan(hero.pos);
         for (int i = 1; i < path.size; i++) {
@@ -270,10 +309,10 @@ final class AutorunController implements Callback {
             }
             if (remote >= 0 && flash(hero, ability, remote)) return true;
         }
-        if (grass != -1) return move(hero, grass);
-        if (frontier != -1) return move(hero, frontier);
         int stand = path.secretStand(hero.pos);
         if (stand >= 0) return move(hero, stand);
+        if (grass != -1) return move(hero, grass);
+        if (frontier != -1) return move(hero, frontier);
         if (ability != null) {
             for (int p = 0; p < level.length(); p++) {
                 if (!path.reached(p) && path.known(p) && (path.grass(p) || path.frontier(p))

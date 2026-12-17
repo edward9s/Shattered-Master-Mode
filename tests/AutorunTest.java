@@ -193,6 +193,8 @@ public class AutorunTest {
         boolean passable = level.passable[26];
         level.map[26] = Terrain.SECRET_DOOR;
         level.passable[26] = false;
+        boolean visible = level.heroFOV[26], visited = level.visited[26], mapped = level.mapped[26];
+        level.heroFOV[26] = level.visited[26] = level.mapped[26] = false;
         AutorunPath path = new AutorunPath(level);
         path.prepare(hero);
         path.scan(24);
@@ -201,6 +203,37 @@ public class AutorunTest {
         assert !path.searchHere(25);
         level.map[26] = previous;
         level.passable[26] = passable;
+        level.heroFOV[26] = visible;
+        level.visited[26] = visited;
+        level.mapped[26] = mapped;
+    }
+
+    private static void testRemoteAttack(Level level, Hero hero) {
+        hero.pos = 24;
+        Rat remote = new Rat();
+        remote.pos = 22;
+        remote.state = remote.HUNTING;
+        level.mobs.add(remote);
+        boolean visible = level.heroFOV[22];
+        level.heroFOV[22] = false;
+        ModAutorun autorun = new ModAutorun();
+        assert autorun.attachTo(hero);
+        autorun.toggleRun();
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        // Simulate a native ranged hit check, even if the attack misses.
+        ModForceHit.forceHitCheck(remote, hero);
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 23;
+        // An offscreen adjacent enemy is not a ranged-attack observation.
+        remote.pos = 23;
+        level.heroFOV[23] = false;
+        ModAutorun.recordAttack(remote, hero);
+        assert autorun.takeAttack() == null;
+        level.heroFOV[23] = true;
+        level.heroFOV[22] = visible;
+        level.mobs.remove(remote);
+        autorun.detach();
     }
 
     private static void testGas(Level level, Hero hero) {
@@ -452,6 +485,7 @@ public class AutorunTest {
         testAffect(hero);
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
+        testRemoteAttack(level, hero);
         testEquipment(hero);
         testStrength(hero);
         testTrinketPolicy(level, hero);
