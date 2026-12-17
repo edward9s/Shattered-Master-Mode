@@ -189,6 +189,69 @@ public class AutorunTest {
         level.map[23] = previous;
     }
 
+    private static void testMimic(Level level, Hero hero) {
+        com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mimic mimic =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mimic();
+        mimic.HP = mimic.HT = 10;
+        mimic.pos = 23;
+        hero.pos = 24;
+        level.mobs.add(mimic);
+        assert mimic.alignment == Char.Alignment.NEUTRAL;
+        assert new AutorunController().step(hero, level, false, false);
+        assert hero.curAction instanceof HeroAction.Attack;
+        level.mobs.remove(mimic);
+    }
+
+    private static void testTrapRoute(Level level, Hero hero) {
+        int cell = 25;
+        int old = level.map[cell];
+        boolean passable = level.passable[cell], avoid = level.avoid[cell], solid = level.solid[cell];
+        com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap trap =
+                new com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap();
+        trap.pos = cell;
+        trap.active = true;
+        level.traps.put(cell, trap);
+        level.map[cell] = Terrain.TRAP;
+        level.passable[cell] = false;
+        level.avoid[cell] = true;
+        level.solid[cell] = false;
+        hero.pos = 24;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.scan(hero.pos);
+        assert !path.reached(26);
+        path.allowTraps(true);
+        path.scan(hero.pos);
+        assert path.reached(26) && path.route(hero.pos, 26) == cell;
+        assert path.protect(hero, cell);
+        assert hero.flying && hero.isImmune(com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Electricity.class);
+        Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Levitation.class);
+        Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
+        level.traps.remove(cell);
+        level.map[cell] = old;
+        level.passable[cell] = passable;
+        level.avoid[cell] = avoid;
+        level.solid[cell] = solid;
+    }
+
+    private static void testExploredDoor(Level level, Hero hero) {
+        int old = level.map[23];
+        boolean seen = level.heroFOV[16], visited = level.visited[16], mapped = level.mapped[16];
+        level.map[23] = Terrain.DOOR;
+        level.heroFOV[16] = level.visited[16] = level.mapped[16] = false;
+        AutorunPath path = new AutorunPath(level);
+        hero.pos = 24;
+        path.prepare(hero);
+        path.scan(hero.pos);
+        assert !path.frontier(23);
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction.dst == 25;
+        level.map[23] = old;
+        level.heroFOV[16] = seen;
+        level.visited[16] = visited;
+        level.mapped[16] = mapped;
+    }
+
     private static void testSecretDoor(Level level, Hero hero) {
         int previous = level.map[26];
         boolean passable = level.passable[26];
@@ -533,6 +596,9 @@ public class AutorunTest {
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
         testAffect(hero);
         testAvoidance(level, hero);
+        testMimic(level, hero);
+        testTrapRoute(level, hero);
+        testExploredDoor(level, hero);
         testSecretDoor(level, hero);
         testRemoteAttack(level, hero);
         com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning lightning =

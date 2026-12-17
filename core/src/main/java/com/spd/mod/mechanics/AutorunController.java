@@ -70,10 +70,15 @@ final class AutorunController implements Callback {
         if (path.dangerous(hero.pos)) {
             path.discardRoute();
             opponent = null;
+            path.allowTraps(false);
             path.allowGas(false);
             int escape = path.escape(hero.pos);
             if (escape < 0 && path.hasGas()) {
                 path.allowGas(true);
+                escape = path.escape(hero.pos);
+            }
+            if (escape < 0) {
+                path.allowTraps(true);
                 escape = path.escape(hero.pos);
             }
             if (escape >= 0) return walk(hero, escape);
@@ -113,10 +118,15 @@ final class AutorunController implements Callback {
         }
 
         if (enemy != null) {
+            path.allowTraps(false);
             path.allowGas(false);
             int approach = approach(hero, level, enemy);
             if (approach < 0 && path.hasGas()) {
                 path.allowGas(true);
+                approach = approach(hero, level, enemy);
+            }
+            if (approach < 0) {
+                path.allowTraps(true);
                 approach = approach(hero, level, enemy);
             }
             if (approach >= 0) return move(hero, approach);
@@ -171,21 +181,32 @@ final class AutorunController implements Callback {
                 || !otherPriority(hero, level, hero.pos))) {
             return collect(hero, level, here);
         }
-        // Exhaust ordinary routes before considering protected gas crossings.
+        // Exhaust ordinary routes before considering protected crossings.
+        path.allowTraps(false);
         path.allowGas(false);
         if (explore(hero, level, clear, returning, here)) return true;
         if (path.hasGas()) {
             path.allowGas(true);
             if (explore(hero, level, clear, returning, here)) return true;
         }
-        if (!clear || level.locked || returning) return leaveGas(hero);
+        if (path.hasTraps()) {
+            path.allowGas(path.hasGas());
+            path.allowTraps(true);
+            if (explore(hero, level, clear, returning, here)) return true;
+        }
+        if (!clear || level.locked || returning) {
+            if (returnFromFlash(hero, level)) return true;
+            return leaveHazard(hero);
+        }
         if (pendingKey(level)) {
-            if (leaveGas(hero)) return true;
+            if (leaveHazard(hero)) return true;
             GLog.w("Autorun stopped: a floor key could not be collected.");
             return false;
         }
         ModAutoAttack ability = ability(hero);
-        // Prefer an ordinary exit route even after the protected search.
+        // Prefer an ordinary exit route; do not return to a previous
+        // teleport origin if the exit can already be reached.
+        path.allowTraps(false);
         path.allowGas(false);
         path.scan(hero.pos);
         if (stairs(hero, level, false, ability)) return true;
@@ -194,25 +215,50 @@ final class AutorunController implements Callback {
             path.scan(hero.pos);
             if (stairs(hero, level, false, ability)) return true;
         }
-        return leaveGas(hero);
+        if (path.hasTraps()) {
+            path.allowGas(path.hasGas());
+            path.allowTraps(true);
+            path.scan(hero.pos);
+            if (stairs(hero, level, false, ability)) return true;
+        }
+        if (returnFromFlash(hero, level)) return true;
+        return leaveHazard(hero);
     }
 
-    // Do not idle in a gas cloud after the last objective, including Run-only mode.
-    private boolean leaveGas(Hero hero) {
-        if (!path.gassed(hero.pos)) return false;
+    private boolean returnFromFlash(Hero hero, Level level) {
+        if (returnCell < 0 || level.locked) return false;
+        ModAutoAttack ability = ability(hero);
+        if (ability == null) return false;
+        path.scan(hero.pos);
+        int back = returnCell;
+        if (path.reached(back)) {
+            returnCell = -1;
+            return false;
+        }
+        if (path.canFlash(back) && protect(hero, back) && ability.flash(back)) {
+            returnCell = -1;
+            return true;
+        }
+        return false;
+    }
+
+    // Do not idle on a protected trap or in a harmful blob.
+    private boolean leaveHazard(Hero hero) {
+        if (!path.hazard(hero.pos)) return false;
         path.allowGas(true);
+        path.allowTraps(true);
         path.scan(hero.pos);
         for (int i = 1; i < path.size; i++) {
             int p = path.cells[i];
-            if (!path.gassed(p)) return move(hero, p);
+            if (!path.hazard(p)) return move(hero, p);
         }
         ModAutoAttack ability = path.level.locked ? null : ability(hero);
         if (ability != null) {
             for (int p = 0; p < path.level.length(); p++) {
-                if (!path.gassed(p) && path.canFlash(p) && flash(hero, ability, p)) return true;
+                if (!path.hazard(p) && path.canFlash(p) && protect(hero, p) && ability.flash(p)) return true;
             }
         }
-        GLog.w("Autorun stopped: no safe retreat from gas.");
+        GLog.w("Autorun stopped: no safe retreat from a protected hazard.");
         return false;
     }
 
@@ -233,6 +279,7 @@ final class AutorunController implements Callback {
             remote = null;
             return false;
         }
+        path.allowTraps(false);
         path.allowGas(false);
         // Never aim at the mob's new hidden position. A fresh attack is
         // evidence only for the cell from which it was actually launched.
@@ -364,17 +411,8 @@ final class AutorunController implements Callback {
                         && path.canFlash(p) && flash(hero, ability, p)) return true;
             }
             if (clear) {
-                int unseen = path.unexplored();
+                int unseen = path.unexplored(hero.pos);
                 if (unseen >= 0 && flash(hero, ability, unseen)) return true;
-            }
-            if (returnCell >= 0) {
-                int back = returnCell;
-                if (path.reached(back)) {
-                    returnCell = -1;
-                } else if (path.canFlash(back) && protect(hero, back) && ability.flash(back)) {
-                    returnCell = -1;
-                    return true;
-                }
             }
         }
         return false;
@@ -392,7 +430,7 @@ final class AutorunController implements Callback {
 
     private boolean protect(Hero hero, int cell) {
         if (path.protect(hero, cell)) return true;
-        GLog.w("Autorun stopped: native gas immunity is unavailable.");
+        GLog.w("Autorun stopped: native hazard protection is unavailable.");
         return false;
     }
 
@@ -491,8 +529,11 @@ final class AutorunController implements Callback {
         Mob nearest = null;
         int distance = Integer.MAX_VALUE;
         for (Mob mob : level.mobs) {
-            if (mob.alignment != Char.Alignment.ENEMY || mob instanceof NPC || !mob.isAlive()
-                    || !level.heroFOV[mob.pos] || mob.invisible > 0 || mob.state == mob.SLEEPING
+            boolean mimic = mimic(mob);
+            if ((mob.alignment != Char.Alignment.ENEMY
+                    && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
+                    || mob instanceof NPC || !mob.isAlive()
+                    || !level.heroFOV[mob.pos] || mob.invisible > 0 || (!mimic && mob.state == mob.SLEEPING)
                     || hero.isCharmedBy(mob) || cannotFight(hero, mob)) continue;
             int d = level.distance(hero.pos, mob.pos);
             if (d < distance || (d == distance && mob == opponent)) {
@@ -501,6 +542,14 @@ final class AutorunController implements Callback {
             }
         }
         return nearest;
+    }
+
+    static boolean mimic(Mob mob) {
+        String name = Mob.class.getName();
+        String base = name.substring(0, name.lastIndexOf('.') + 1) + "Mimic";
+        for (Class<?> type = mob.getClass(); type != null; type = type.getSuperclass())
+            if (base.equals(type.getName())) return true;
+        return false;
     }
 
     static boolean cannotFight(Hero hero, Mob mob) {

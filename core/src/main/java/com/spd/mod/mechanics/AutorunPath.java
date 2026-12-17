@@ -3,6 +3,7 @@ package com.spd.mod.mechanics;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Levitation;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.NPC;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
@@ -28,6 +29,8 @@ final class AutorunPath {
     private final ArrayList<Blob> hazards = new ArrayList<>();
     private boolean allowGas;
     private boolean hasGas;
+    private boolean allowTraps;
+    private boolean hasTraps;
     private final int[] terrainSnapshot;
     private final boolean[] visitedSnapshot, mappedSnapshot;
     private int remaining;
@@ -88,6 +91,10 @@ final class AutorunPath {
     void prepare(Hero hero) {
         hazards.clear();
         hasGas = false;
+        hasTraps = false;
+        for (Trap trap : level.traps.valueList()) {
+            if (trap.active) { hasTraps = true; break; }
+        }
         Arrays.fill(danger, false);
         Arrays.fill(occupied, false);
         threats.clear();
@@ -122,10 +129,33 @@ final class AutorunPath {
     }
 
     private static boolean gas(Blob blob) {
-        return blob instanceof ToxicGas || blob instanceof CorrosiveGas || blob instanceof ParalyticGas;
+        return blob instanceof ToxicGas || blob instanceof CorrosiveGas || blob instanceof ParalyticGas
+                || electricity(blob);
+    }
+
+    // Avoid linking a newer Electricity class in older hosts.
+    private static boolean electricity(Blob blob) {
+        String name = Blob.class.getName();
+        String type = name.substring(0, name.lastIndexOf('.') + 1) + "Electricity";
+        for (Class<?> c = blob.getClass(); c != null; c = c.getSuperclass())
+            if (type.equals(c.getName())) return true;
+        return false;
     }
 
     boolean hasGas() { return hasGas; }
+    boolean hasTraps() { return hasTraps; }
+
+    boolean trapped(int cell) {
+        Trap trap = level.traps.get(cell, null);
+        return trap != null && trap.active;
+    }
+
+    boolean hazard(int cell) { return trapped(cell) || gassed(cell); }
+
+    void allowTraps(boolean allow) {
+        if (allowTraps != allow) discardRoute();
+        allowTraps = allow;
+    }
 
     boolean gassed(int p) {
         for (Blob blob : hazards) {
@@ -142,7 +172,14 @@ final class AutorunPath {
     // Refresh only for an actual gas exposure, never merely for planning.
     // Check the host game's native immunity before issuing the action.
     boolean protect(Hero hero, int p) {
-        boolean needed = false;
+        // Floating avoids the native floor press, including shock traps.
+        // Refresh on the current and destination trap, so we can leave
+        // before the protection expires. Blob immunity covers spawned gas/electricity.
+        boolean needed = trapped(p);
+        if (needed) {
+            Buff.prolong(hero, Levitation.class, 5f);
+            if (!hero.flying) return false;
+        }
         for (Blob blob : hazards) {
             if (gas(blob) && blob.cur[p] > 0
                     && (!hero.isImmune(blob.getClass()) || hero.buff(BlobImmunity.class) != null)) {
@@ -224,10 +261,11 @@ final class AutorunPath {
     }
 
     private boolean baseSafe(int p) {
-        if (!level.passable[p] || level.avoid[p] || level.pit[p]
-                || level.plants.get(p, null) != null) return false;
-        Trap trap = level.traps.get(p, null);
-        if (trap != null && trap.active) return false;
+        boolean trap = trapped(p);
+        if (level.pit[p] || level.plants.get(p, null) != null) return false;
+        if (trap) {
+            if (!allowTraps || !(level.passable[p] || level.avoid[p]) || level.solid[p]) return false;
+        } else if (!level.passable[p] || level.avoid[p]) return false;
         for (int i = 0; i < hazards.size(); i++) {
             Blob blob = hazards.get(i);
             if (blob.cur[p] > 0 && !(allowGas && gas(blob))) return false;
@@ -246,12 +284,12 @@ final class AutorunPath {
         surveyed[start] = true;
         for (int i = 0; i < size; i++) {
             int p = cells[i];
-            boolean edge = !level.visited[p] || level.map[p] == DOOR;
+            boolean edge = !level.visited[p];
             for (int offset : offsets) {
                 int q = p + offset;
                 if (q < 0 || q >= parent.length || parent[q] >= 0 || level.distance(p, q) != 1) continue;
                 if (!known(q)) {
-                    edge = true;
+                    if (unknownFloor(q)) edge = true;
                     continue;
                 }
                 if (parent[q] < -1) continue;
@@ -326,12 +364,21 @@ final class AutorunPath {
                 && !occupied[cell] && safeTerrain(cell);
     }
 
-    int unexplored() {
+    int unexplored(int start) {
+        int best = -1, distance = Integer.MAX_VALUE;
         for (int p = 0; p < parent.length; p++) {
             if (!level.visited[p] && !surveyed[p] && !occupied[p] && level.insideMap(p)
-                    && safeTerrain(p)) return p;
+                    && safeTerrain(p)) {
+                int d = level.distance(start, p);
+                if (d < distance) { best = p; distance = d; }
+            }
         }
-        return -1;
+        return best;
+    }
+
+    private boolean unknownFloor(int p) {
+        return !known(p) && (level.passable[p] || level.avoid[p])
+                && !level.pit[p] && !level.solid[p];
     }
 
     boolean grass(int p) {
@@ -341,10 +388,10 @@ final class AutorunPath {
     boolean frontier(int p) {
         if (reached(p)) return edges[p];
         if (surveyed[p]) return false;
-        if (!level.visited[p] || level.map[p] == DOOR) return true;
+        if (!level.visited[p]) return true;
         for (int offset : offsets) {
             int q = p + offset;
-            if (q >= 0 && q < parent.length && level.distance(p, q) == 1 && !known(q)) return true;
+            if (q >= 0 && q < parent.length && level.distance(p, q) == 1 && unknownFloor(q)) return true;
         }
         return false;
     }
