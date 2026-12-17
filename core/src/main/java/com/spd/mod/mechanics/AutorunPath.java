@@ -27,12 +27,10 @@ final class AutorunPath {
     private static final int HIGH_GRASS = terrain("HIGH_GRASS");
     private static final int FURROWED_GRASS = terrain("FURROWED_GRASS");
     private static final int LOCKED_EXIT = terrain("LOCKED_EXIT");
-    private static final int UNLOCKED_EXIT = terrain("UNLOCKED_EXIT");
     private static final int LOCKED_DOOR = terrain("LOCKED_DOOR");
     private static final int HERO_LOCK = terrain("HERO_LKD_DR");
     private static final int CRYSTAL_DOOR = terrain("CRYSTAL_DOOR");
-    private static final int DOOR = terrain("DOOR");
-    private static final int EMPTY = terrain("EMPTY");
+    static final int DOOR = terrain("DOOR");
 
     private static int terrain(String name) {
         try {
@@ -93,20 +91,26 @@ final class AutorunPath {
         }
     }
 
-    int door(int p) {
-        int tile = level.map[p];
-        if (!level.locked && tile == LOCKED_EXIT) return UNLOCKED_EXIT;
-        if (tile == LOCKED_DOOR || tile == HERO_LOCK) return DOOR;
-        if (tile == CRYSTAL_DOOR) return EMPTY;
-        return -1;
+    AutorunKeys.Kind key(int p) {
+        if (level.map[p] == CRYSTAL_DOOR) return AutorunKeys.Kind.CRYSTAL;
+        if (level.map[p] == LOCKED_DOOR) return AutorunKeys.Kind.IRON;
+        return null;
     }
 
-    // Examine only the neighbours of reachable squares, in walking order.
-    int adjacentDoor(int p) {
+    boolean locked(int p) {
+        return key(p) != null || level.map[p] == HERO_LOCK
+                || (!level.locked && level.map[p] == LOCKED_EXIT);
+    }
+
+    boolean canFlash(int p) {
+        return !occupied[p] && level.insideMap(p) && safe(p);
+    }
+
+    int adjacentDoor(int p, boolean[] deferred) {
         for (int offset : offsets) {
             int q = p + offset;
-            if (q >= 0 && q < first.length && known(q) && level.distance(p, q) == 1
-                    && door(q) >= 0) return q;
+            if (q >= 0 && q < first.length && !deferred[q] && known(q)
+                    && level.distance(p, q) == 1 && locked(q)) return q;
         }
         return -1;
     }

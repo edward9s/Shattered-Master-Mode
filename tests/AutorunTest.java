@@ -14,6 +14,10 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat;
 import com.shatteredpixel.shatteredpixeldungeon.items.Amulet;
 import com.shatteredpixel.shatteredpixeldungeon.items.Heap;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
+import com.shatteredpixel.shatteredpixeldungeon.items.keys.CrystalKey;
+import com.shatteredpixel.shatteredpixeldungeon.items.keys.GoldenKey;
+import com.shatteredpixel.shatteredpixeldungeon.items.keys.IronKey;
+import com.shatteredpixel.shatteredpixeldungeon.journal.Notes;
 import com.shatteredpixel.shatteredpixeldungeon.items.bags.Bag;
 import com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion;
 import com.shatteredpixel.shatteredpixeldungeon.items.scrolls.Scroll;
@@ -39,11 +43,49 @@ public class AutorunTest {
         }
         @Override public boolean flash(int cell) {
             flashed = cell;
+            target.pos = cell;
             return true;
         }
     }
 
-    public static void main(String[] args) {
+    private static void testCrystalDoor(Level level, Hero hero, Ability ability) throws Exception {
+        int door;
+        try {
+            door = Terrain.class.getField("CRYSTAL_DOOR").getInt(null);
+        } catch (NoSuchFieldException absent) {
+            return;
+        }
+        level.map[24] = door;
+        level.passable[24] = false;
+        Heap loot = new Heap();
+        loot.pos = 25;
+        loot.items.add(new Item());
+        level.heaps.put(25, loot);
+        Heap key = new Heap();
+        key.pos = 22;
+        key.items.add(new CrystalKey(2));
+        level.heaps.put(22, key);
+        assert new AutorunController().step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 22;
+        level.heaps.remove(22);
+        Notes.add(new CrystalKey(2));
+        assert new AutorunController().step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.Unlock && hero.curAction.dst == 24;
+        Notes.reset();
+        ability.detach();
+        assert !new AutorunController().step(hero, level, false);
+        assert ability.attachTo(hero);
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false) && hero.pos == 25;
+        assert controller.step(hero, level, false) && hero.curAction instanceof HeroAction.PickUp;
+        level.heaps.remove(25);
+        assert controller.step(hero, level, false) && hero.pos == 23;
+        assert level.map[24] == door && !controller.step(hero, level, false);
+        level.map[24] = Terrain.EMPTY;
+        level.passable[24] = true;
+    }
+
+    public static void main(String[] args) throws Exception {
         com.watabou.noosa.Game.version = "4.0.3";
         ModAutorun buff = new ModAutorun();
         assert !buff.runEnabled() && !buff.clearEnabled();
@@ -57,6 +99,7 @@ public class AutorunTest {
         buff.toggleRun();
         assert !buff.runEnabled() && buff.clearEnabled();
 
+        Notes.reset();
         Dungeon.depth = 2;
         Hero hero = Dungeon.hero = new Hero();
         hero.pos = 24;
@@ -127,6 +170,35 @@ public class AutorunTest {
             assert new AutorunController().step(hero, level, false);
             assert locked.type == Heap.Type.HEAP;
         }
+        locked.type = Heap.Type.CRYSTAL_CHEST;
+        Notes.add(new CrystalKey(2));
+        assert new AutorunController().step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.OpenChest && Notes.keyCount(new CrystalKey(2)) == 1;
+        assert locked.type == Heap.Type.CRYSTAL_CHEST;
+        locked.type = Heap.Type.LOCKED_CHEST;
+        assert new AutorunController().step(hero, level, false);
+        assert locked.type == Heap.Type.HEAP;
+        Notes.reset();
+        locked.type = Heap.Type.LOCKED_CHEST;
+        Heap key = new Heap();
+        key.pos = 23;
+        key.items.add(new GoldenKey(2));
+        level.heaps.put(23, key);
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 24;
+        assert locked.type == Heap.Type.LOCKED_CHEST;
+        level.heaps.remove(23);
+        Notes.add(new GoldenKey(2));
+        assert controller.step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.OpenChest && locked.type == Heap.Type.LOCKED_CHEST;
+        Notes.reset();
+        Dungeon.branch = 1;
+        controller = new AutorunController();
+        assert controller.step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.OpenChest && locked.type == Heap.Type.LOCKED_CHEST;
+        assert controller.step(hero, level, false) && hero.curAction instanceof HeroAction.Move;
+        Dungeon.branch = 0;
         level.heaps.put(25, heap);
         heap.type = Heap.Type.HEAP;
         assert new AutorunController().step(hero, level, false);
@@ -146,12 +218,16 @@ public class AutorunTest {
         pack.items.clear();
 
         level.map[22] = Terrain.LOCKED_DOOR;
-        assert new AutorunPath(level).adjacentDoor(23) == 22;
+        Notes.add(new IronKey(2));
+        assert new AutorunController().step(hero, level, false);
+        assert hero.curAction instanceof HeroAction.Unlock && hero.curAction.dst == 22;
+        Notes.reset();
+        Notes.add(new IronKey(3));
         assert new AutorunController().step(hero, level, false);
         assert level.map[22] == Terrain.DOOR;
-        level.map[22] = Terrain.CRYSTAL_DOOR;
-        assert new AutorunController().step(hero, level, false);
-        assert level.map[22] == Terrain.EMPTY;
+        Notes.reset();
+        level.map[22] = Terrain.EMPTY;
+        testCrystalDoor(level, hero, ability);
         hero.pos = 24;
         level.visited[22] = level.heroFOV[22] = false;
         level.avoid[23] = true;

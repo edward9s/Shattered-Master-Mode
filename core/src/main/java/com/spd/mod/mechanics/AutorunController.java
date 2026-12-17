@@ -14,6 +14,8 @@ import com.shatteredpixel.shatteredpixeldungeon.items.keys.Key;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.levels.features.LevelTransition;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
+import com.spd.mod.mechanics.AutorunKeys.Kind;
+import com.spd.mod.mechanics.AutorunKeys.State;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 import com.watabou.utils.Callback;
 
@@ -25,7 +27,10 @@ final class AutorunController implements Callback {
     private final HashSet<Item> skipped = new HashSet<>();
     private Item pickup;
     private boolean retried;
-    private int chest = -1;
+    private final AutorunKeys keys = new AutorunKeys();
+    private boolean[] deferred;
+    private int attempted = -1;
+    private int returnCell = -1;
     private int destination = -1;
     private int from = -1, next = -1;
     private boolean transitioning;
@@ -42,7 +47,10 @@ final class AutorunController implements Callback {
             GLog.w("Autorun stopped: attack animation interrupted.");
             return false;
         }
-        if (path == null) path = new AutorunPath(level);
+        if (path == null) {
+            path = new AutorunPath(level);
+            deferred = new boolean[level.length()];
+        }
         if (path.level != level || transitioning) return false;
         if (hero.pos == from) path.blocked[next] = true;
         from = -1;
@@ -91,8 +99,16 @@ final class AutorunController implements Callback {
             return false;
         }
 
+        keys.reset();
+        if (attempted >= 0) {
+            Heap opened = level.heaps.get(attempted, null);
+            if (path.locked(attempted) || (opened != null && opened.type != Heap.Type.HEAP)) {
+                deferred[attempted] = true;
+            }
+            attempted = -1;
+        }
         boolean returning = clear && hero.belongings.getItem(Amulet.class) != null;
-        if (returning && !level.locked && stairs(hero, level, true, ability)) return true;
+        if (returning && !level.locked && stairs(hero, level, true, null)) return true;
 
         Heap here = level.heaps.get(hero.pos, null);
         if (pickup != null && here != null && here.peek() == pickup) {
@@ -101,6 +117,8 @@ final class AutorunController implements Callback {
                 return submit(hero, new HeroAction.PickUp(hero.pos));
             }
             skipped.add(pickup);
+        } else if (pickup instanceof Key) {
+            java.util.Arrays.fill(deferred, false);
         }
         pickup = null;
         retried = false;
@@ -109,34 +127,36 @@ final class AutorunController implements Callback {
         for (int i = 0; i < path.size; i++) {
             int p = path.cells[i];
             if (door == -1) {
-                door = path.adjacentDoor(p);
+                door = path.adjacentDoor(p, deferred);
+                while (door != -1) {
+                    Kind kind = path.key(door);
+                    State state = keys.state(hero, level, kind);
+                    if (state != State.ON_FLOOR && !(kind == Kind.CRYSTAL && state == State.EMPTY)) break;
+                    deferred[door] = true;
+                    door = path.adjacentDoor(p, deferred);
+                }
                 stand = p;
             }
             Heap heap = level.heaps.get(p, null);
-            if (heap != null && (heap.seen || level.heroFOV[p]) && heap.peek() != null
-                    && !skipped.contains(heap.peek())
-                    && collectable(heap.type)) {
-                if (p == chest && heap.type != Heap.Type.HEAP) {
-                    skipped.add(heap.peek());
-                    continue;
+            if (available(hero, level, p, heap)) {
+                if (heap.type == Heap.Type.HEAP && heap.peek() instanceof Key) {
+                    loot = p;
+                    break;
                 }
                 if (loot == -1 || p == destination) loot = p;
             }
             if (i > 0 && path.grass(p) && (grass == -1 || p == destination)) grass = p;
             if (path.frontier(p) && (frontier == -1 || p == destination)) frontier = p;
         }
-        chest = -1;
         if (loot != -1) {
             if (loot != hero.pos) return move(hero, loot);
-            if (here.type == Heap.Type.LOCKED_CHEST || here.type == Heap.Type.CRYSTAL_CHEST) {
-                // Preserve the real heap type for native effects. No synthetic keys.
-                chest = loot;
-                here.open(hero);
-                hero.spendAndNext(Key.TIME_TO_UNLOCK);
-                return true;
-            }
             if (here.type != Heap.Type.HEAP) {
-                chest = loot;
+                attempted = loot;
+                if (keys.state(hero, level, chestKey(here)) == State.EMPTY) {
+                    here.open(hero);
+                    hero.spendAndNext(Key.TIME_TO_UNLOCK);
+                    return true;
+                }
                 return submit(hero, new HeroAction.OpenChest(loot));
             }
             pickup = here.peek();
@@ -144,25 +164,69 @@ final class AutorunController implements Callback {
         }
         if (door != -1) {
             if (stand != hero.pos) return move(hero, stand);
-            Level.set(door, path.door(door));
-            GameScene.updateMap(door);
-            hero.spendAndNext(Key.TIME_TO_UNLOCK);
-            return true;
+            if (path.key(door) == Kind.IRON && AutorunPath.DOOR >= 0
+                    && keys.state(hero, level, Kind.IRON) == State.EMPTY) {
+                Level.set(door, AutorunPath.DOOR);
+                GameScene.updateMap(door);
+                hero.spendAndNext(Key.TIME_TO_UNLOCK);
+                return true;
+            }
+            attempted = door;
+            return submit(hero, new HeroAction.Unlock(door));
+        }
+        if (ability != null && !level.locked) {
+            if (returning && stairs(hero, level, true, ability)) return true;
+            // A transparent door can leave a fully visible but unreachable room.
+            int remote = -1;
+            for (Heap heap : level.heaps.valueList()) {
+                int p = heap.pos;
+                if (path.first[p] >= 0 || !available(hero, level, p, heap) || !path.canFlash(p)) continue;
+                remote = p;
+                if (heap.type == Heap.Type.HEAP && heap.peek() instanceof Key) break;
+            }
+            if (remote >= 0 && flash(hero, ability, remote)) return true;
         }
         if (grass != -1) return move(hero, grass);
         if (frontier != -1) return move(hero, frontier);
-        if (!clear || level.locked) return false;
-        if (ability != null) {
-            int unseen = path.unexplored();
-            if (unseen >= 0 && ability.flash(unseen)) {
-                path.surveyed[unseen] = true;
-                return true;
+        if (ability != null && !level.locked) {
+            for (int p = 0; p < level.length(); p++) {
+                if (path.first[p] < 0 && path.known(p) && (path.grass(p) || path.frontier(p))
+                        && path.canFlash(p) && flash(hero, ability, p)) return true;
+            }
+            if (clear) {
+                int unseen = path.unexplored();
+                if (unseen >= 0 && flash(hero, ability, unseen)) return true;
+            }
+            if (returnCell >= 0) {
+                int back = returnCell;
+                returnCell = -1;
+                if (path.first[back] < 0 && path.canFlash(back) && ability.flash(back)) return true;
             }
         }
-        return !returning && stairs(hero, level, false, ability);
+        return clear && !level.locked && !returning && stairs(hero, level, false, ability);
     }
 
-    static boolean collectable(Heap.Type type) {
+    private boolean flash(Hero hero, ModAutoAttack ability, int cell) {
+        int origin = hero.pos;
+        if (!ability.flash(cell)) return false;
+        if (returnCell < 0) returnCell = origin;
+        path.surveyed[cell] = true;
+        return true;
+    }
+
+    private static Kind chestKey(Heap heap) {
+        if (heap.type == Heap.Type.LOCKED_CHEST) return Kind.GOLD;
+        if (heap.type == Heap.Type.CRYSTAL_CHEST) return Kind.CRYSTAL;
+        return null;
+    }
+
+    private boolean available(Hero hero, Level level, int p, Heap heap) {
+        return heap != null && !deferred[p] && (heap.seen || level.heroFOV[p])
+                && heap.peek() != null && !skipped.contains(heap.peek()) && collectable(heap.type)
+                && keys.state(hero, level, chestKey(heap)) != State.ON_FLOOR;
+    }
+
+    private static boolean collectable(Heap.Type type) {
         return type == Heap.Type.HEAP || type == Heap.Type.CHEST || type == Heap.Type.LOCKED_CHEST
                 || type == Heap.Type.CRYSTAL_CHEST || type == Heap.Type.SKELETON
                 || type == Heap.Type.REMAINS || type == Heap.Type.TOMB;
@@ -179,7 +243,7 @@ final class AutorunController implements Callback {
         } else if (!AutorunInventory.ordinaryExit(level, cell)) return false;
         if (hero.pos != cell) {
             if (path.first[cell] >= 0) return move(hero, cell);
-            return ability != null && path.safe(cell) && ability.flash(cell);
+            return ability != null && path.canFlash(cell) && ability.flash(cell);
         }
         if (level.heaps.get(cell, null) != null || !hero.handle(cell)) return false;
         transitioning = true;
