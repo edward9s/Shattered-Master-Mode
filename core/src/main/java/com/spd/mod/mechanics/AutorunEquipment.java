@@ -17,9 +17,11 @@ import java.util.HashSet;
 /** Idle equipment upgrades; use native equip actions and actual unmodified levels. */
 final class AutorunEquipment {
     private final HashSet<Item> rejected = new HashSet<>();
+    private final AutorunRing rings = new AutorunRing();
 
     boolean manage(Hero hero) {
         if (hero.belongings.lostInventory()) return false;
+        if (rings.manage(hero)) return true;
         MeleeWeapon weapon = bestWeapon(hero);
         if (weapon != null) {
             if (weapon.doEquip(hero)) return true;

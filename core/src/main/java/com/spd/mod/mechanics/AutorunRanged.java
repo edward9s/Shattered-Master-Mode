@@ -18,31 +18,39 @@ final class AutorunRanged {
     private static final String ITEMS = Item.class.getName().substring(0,
             Item.class.getName().lastIndexOf('.') + 1);
 
-    // Exact, audited single-target types only. Unknown variants may have
-    // splash damage, special aiming or non-combat effects.
-    static boolean directWand(String name) {
-        return name.equals(ITEMS + "wands.WandOfMagicMissile")
-                || name.equals(ITEMS + "wands.WandOfFrost")
-                || name.equals(ITEMS + "wands.WandOfPrismaticLight");
+    // Native category + action, not an enumeration of attack weapons.
+    // The two known utility-only wands create terrain or summons rather
+    // than attack the selected enemy.
+    static boolean wand(Item item) {
+        if (!ModItemKind.is(item, ModItemKind.WAND) || item.cursed) return false;
+        String name = item.getClass().getName();
+        return !name.equals(ITEMS + "wands.WandOfRegrowth")
+                && !name.equals(ITEMS + "wands.WandOfWarding");
     }
 
-    static boolean directMissile(String name) {
-        String prefix = ITEMS + "weapon.missiles.";
-        if (!name.startsWith(prefix)) return false;
-        switch (name.substring(prefix.length())) {
-            case "ThrowingStone": case "ThrowingKnife": case "Shuriken":
-            case "ThrowingSpear": case "FishingSpear": case "ThrowingClub":
-            case "ThrowingHammer": case "Tomahawk": case "Javelin":
-            case "Trident": case "Kunai": case "Bolas": case "ThrowingSpike":
-                return true;
-            default: return false;
+    static boolean missile(Item item) {
+        return ModItemKind.is(item, ModItemKind.MISSILE_WEAPON);
+    }
+
+    // A correct collision cell does not guarantee harmless splash effects.
+    // Apply a generic local precaution without guessing fork-specific AOE.
+    private static boolean clearImpact(Hero hero, Mob enemy) {
+        com.shatteredpixel.shatteredpixeldungeon.levels.Level level =
+                com.shatteredpixel.shatteredpixeldungeon.Dungeon.level;
+        if (level.distance(hero.pos, enemy.pos) <= 2) return false;
+        for (Mob mob : level.mobs) {
+            if (mob != enemy && mob.isAlive()
+                    && (mob.alignment != com.shatteredpixel.shatteredpixeldungeon.actors.Char.Alignment.ENEMY
+                        || mob instanceof com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.NPC)
+                    && level.distance(mob.pos, enemy.pos) <= 2) return false;
         }
+        return true;
     }
 
     boolean attack(Hero hero, Mob enemy) {
         if (disabled || hero.sprite == null || hero.belongings.lostInventory()
                 || !hero.ready || GameScene.interfaceBlockingHero()
-                || enemy.pos == hero.pos || !enemy.isAlive()) return false;
+                || enemy.pos == hero.pos || !enemy.isAlive() || !clearImpact(hero, enemy)) return false;
         try {
             if (!ModAutorun.MapInput.ready()) return false;
             // Resolve the native selector entry point before opening anything.
@@ -50,10 +58,9 @@ final class AutorunRanged {
             if (select.getReturnType() != void.class) throw new NoSuchMethodException("select");
             for (int pass = 0; pass < 2; pass++) {
                 for (Item item : hero.belongings.backpack) {
-                    if (item.quantity() <= 0 || item.cursed) continue;
-                    String name = item.getClass().getName();
+                    if (item.quantity() <= 0) continue;
                     boolean wand = pass == 0;
-                    if (wand ? !directWand(name) : !directMissile(name)) continue;
+                    if (wand ? !wand(item) : !missile(item)) continue;
                     if (use(hero, enemy, item, wand, select)) return true;
                 }
             }

@@ -437,6 +437,28 @@ public class AutorunTest {
         level.mapped[22] = mapped;
     }
 
+    private static void testRing(Hero hero) {
+        Item first = new com.shatteredpixel.shatteredpixeldungeon.items.rings.RingOfMight();
+        Item higher = new com.shatteredpixel.shatteredpixeldungeon.items.rings.RingOfHaste();
+        higher.level(2);
+        Bag pack = hero.belongings.backpack;
+        pack.items.add(first);
+        pack.items.add(higher);
+        assert AutorunRing.best(hero).item == higher;
+        higher.cursed = true;
+        assert AutorunRing.best(hero).item == first;
+        assert AutorunRing.available(null, null, null);
+        assert !AutorunRing.available(first, higher, null);
+        ModLastStand stand = new ModLastStand();
+        assert stand.attachTo(hero);
+        higher.cursed = false;
+        pack.items.remove(higher);
+        stand.storage().getStored().add(higher);
+        assert AutorunRing.best(hero).item == higher;
+        stand.detach();
+        pack.items.remove(first);
+    }
+
     private static void testEquipment(Hero hero) {
         com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger dagger =
                 new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
@@ -498,10 +520,17 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testRemoteAttack(level, hero);
-        assert AutorunRanged.directWand("com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfMagicMissile");
-        assert !AutorunRanged.directWand("com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning");
-        assert AutorunRanged.directMissile("com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.ThrowingKnife");
-        assert !AutorunRanged.directMissile("com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.ForceCube");
+        com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning lightning =
+                new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning();
+        assert AutorunRanged.wand(lightning);
+        lightning.cursed = true;
+        assert !AutorunRanged.wand(lightning);
+        assert !AutorunRanged.wand(new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfRegrowth());
+        Item thrown = new com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.ForceCube();
+        thrown.cursed = true;
+        assert AutorunRanged.missile(thrown);
+        assert !AutorunRanged.missile(new Item());
+        testRing(hero);
         testEquipment(hero);
         testStrength(hero);
         testTrinketPolicy(level, hero);
