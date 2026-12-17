@@ -85,6 +85,49 @@ public class AutorunTest {
         level.passable[24] = true;
     }
 
+    private static void testRoute(Level level, Hero hero) {
+        Heap loot = new Heap();
+        loot.pos = 26;
+        loot.items.add(new Item());
+        level.heaps.put(26, loot);
+        for (int scenario = 0; scenario < 4; scenario++) {
+            hero.pos = 22;
+            AutorunController controller = new AutorunController();
+            assert controller.step(hero, level, false) && hero.curAction.dst == 23;
+            hero.pos = 23;
+            if (scenario == 0) {
+                for (int p = 24; p <= 26; p++) {
+                    assert controller.step(hero, level, false);
+                    assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == p;
+                    hero.pos = p;
+                }
+                assert controller.step(hero, level, false) && hero.curAction instanceof HeroAction.PickUp;
+            } else if (scenario == 1) {
+                level.pit[24] = true;
+                assert !controller.step(hero, level, false);
+                level.pit[24] = false;
+            } else if (scenario == 2) {
+                Heap key = new Heap();
+                key.pos = 22;
+                key.items.add(new GoldenKey(2));
+                level.heaps.put(22, key);
+                assert controller.step(hero, level, false) && hero.curAction.dst == 22;
+                level.heaps.remove(22);
+            } else {
+                Rat rat = new Rat();
+                rat.pos = 22;
+                rat.state = rat.HUNTING;
+                level.mobs.add(rat);
+                com.shatteredpixel.shatteredpixeldungeon.actors.Actor.add(rat);
+                assert controller.step(hero, level, false) && hero.curAction instanceof HeroAction.Attack;
+                level.mobs.remove(rat);
+                com.shatteredpixel.shatteredpixeldungeon.actors.Actor.remove(rat);
+            }
+        }
+        level.heaps.remove(26);
+        hero.pos = 24;
+    }
+
     public static void main(String[] args) throws Exception {
         com.watabou.noosa.Game.version = "4.0.3";
         ModAutorun buff = new ModAutorun();
@@ -117,6 +160,7 @@ public class AutorunTest {
         Arrays.fill(level.visited, true);
         Arrays.fill(level.heroFOV, true);
         for (int i = 22; i <= 26; i++) level.passable[i] = true;
+        testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false);
         assert new AutorunController().step(hero, level, true);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;

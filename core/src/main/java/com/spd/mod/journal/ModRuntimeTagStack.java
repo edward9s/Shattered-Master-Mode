@@ -27,6 +27,7 @@ public final class ModRuntimeTagStack {
 
     private static final ArrayList<Entry> runtimeTags = new ArrayList<>();
 
+    private static long lastLayout = Long.MIN_VALUE;
     private static Field[] nativeTagFields;
     private static Field[] nativeTagStateFields;
     private static Field toolbarField;
@@ -52,11 +53,25 @@ public final class ModRuntimeTagStack {
         }
         for (Entry entry : runtimeTags) {
             if (entry.tag == tag) {
-                entry.order = order;
+                if (entry.order != order) {
+                    entry.order = order;
+                    sort();
+                }
                 return;
             }
         }
         runtimeTags.add(new Entry(tag, order));
+        sort();
+    }
+
+    private static void sort() {
+        lastLayout = Long.MIN_VALUE;
+        Collections.sort(runtimeTags, new Comparator<Entry>() {
+            @Override
+            public int compare(Entry a, Entry b) {
+                return Integer.compare(a.order, b.order);
+            }
+        });
     }
 
     public static synchronized void unregister(Tag tag) {
@@ -67,6 +82,7 @@ public final class ModRuntimeTagStack {
         while (iterator.hasNext()) {
             if (iterator.next().tag == tag) {
                 iterator.remove();
+                lastLayout = Long.MIN_VALUE;
                 return;
             }
         }
@@ -78,6 +94,9 @@ public final class ModRuntimeTagStack {
             return;
         }
 
+        // Noosa updates realTime once before the scene updates all tags.
+        if (lastLayout == Game.realTime) return;
+        lastLayout = Game.realTime;
         Object scene = Game.scene();
         cleanup(scene);
         if (runtimeTags.isEmpty()) {
@@ -125,13 +144,6 @@ public final class ModRuntimeTagStack {
             // A fork may change private GameScene fields. The generic edge
             // fallback below still gives runtime tags a usable location.
         }
-
-        Collections.sort(runtimeTags, new Comparator<Entry>() {
-            @Override
-            public int compare(Entry a, Entry b) {
-                return Integer.compare(a.order, b.order);
-            }
-        });
 
         for (Entry entry : runtimeTags) {
             Tag tag = entry.tag;
