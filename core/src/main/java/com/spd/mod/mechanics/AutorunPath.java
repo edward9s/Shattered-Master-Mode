@@ -115,6 +115,7 @@ final class AutorunPath {
     }
 
     boolean dangerous(int p) { return danger[p]; }
+    void discardRoute() { remaining = 0; }
 
     // Escape by the shortest passable route, without stepping closer to
     // an invulnerable mobile enemy. If already inside a threatened floor,

@@ -76,7 +76,10 @@ public class AutorunTest {
         assert !new AutorunController().step(hero, level, false, false);
         assert ability.attachTo(hero);
         AutorunController controller = new AutorunController();
+        loot.type = Heap.Type.CHEST;
         assert controller.step(hero, level, false, false) && hero.pos == 25;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest;
+        loot.type = Heap.Type.HEAP;
         assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
         level.heaps.remove(25);
         assert controller.step(hero, level, false, false) && hero.pos == 23;
@@ -154,6 +157,71 @@ public class AutorunTest {
         assert ModAutorun.find(hero) == null;
     }
 
+    private static void testAvoidance(Level level, Hero hero) {
+        Rat invulnerable = new Rat() {
+            @Override public boolean isInvulnerable(Class effect) { return true; }
+        };
+        invulnerable.pos = 23;
+        invulnerable.state = invulnerable.HUNTING;
+        level.mobs.add(invulnerable);
+        hero.pos = 24;
+        assert new AutorunController().step(hero, level, false, true);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        level.mobs.remove(invulnerable);
+
+        Rat device = new Rat() {
+            { alignment = Alignment.NEUTRAL; properties.add(Property.IMMOVABLE); }
+            @Override public int defenseSkill(Char attacker) { return Char.INFINITE_EVASION; }
+            @Override public int attackSkill(Char defender) { return 10; }
+        };
+        device.pos = 22;
+        device.fieldOfView = new boolean[level.length()];
+        device.fieldOfView[23] = true;
+        int previous = level.map[23];
+        level.map[23] = Terrain.EMPTY_SP;
+        level.mobs.add(device);
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        assert path.dangerous(23) && !path.safe(23);
+        assert path.escape(23) == 24;
+        level.mobs.remove(device);
+        level.map[23] = previous;
+    }
+
+    private static void testSecretDoor(Level level, Hero hero) {
+        int previous = level.map[26];
+        boolean passable = level.passable[26];
+        level.map[26] = Terrain.SECRET_DOOR;
+        level.passable[26] = false;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.scan(24);
+        assert path.secretStand(24) == 25;
+        assert path.searchHere(25);
+        assert !path.searchHere(25);
+        level.map[26] = previous;
+        level.passable[26] = passable;
+    }
+
+    private static void testEquipment(Hero hero) {
+        com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger dagger =
+                new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
+        com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor armor =
+                new com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor();
+        double base = AutorunEquipment.weaponScore(dagger, 20);
+        dagger.level(3);
+        assert AutorunEquipment.weaponScore(dagger, 20) > base;
+        assert AutorunEquipment.armorScore(armor, 3) > AutorunEquipment.armorScore(armor, 0);
+        hero.belongings.backpack.items.add(dagger);
+        hero.belongings.backpack.items.add(armor);
+        assert new AutorunEquipment().bestWeapon(hero) == dagger;
+        assert new AutorunEquipment().bestArmor(hero) == armor;
+        dagger.cursed = armor.cursed = true;
+        assert new AutorunEquipment().bestWeapon(hero) == null;
+        assert new AutorunEquipment().bestArmor(hero) == null;
+        hero.belongings.backpack.items.clear();
+    }
+
     public static void main(String[] args) throws Exception {
         com.watabou.noosa.Game.version = "4.0.3";
         ModAutorun buff = new ModAutorun();
@@ -193,6 +261,9 @@ public class AutorunTest {
         Gdx.app = (Application) Proxy.newProxyInstance(Application.class.getClassLoader(),
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
         testAffect(hero);
+        testAvoidance(level, hero);
+        testSecretDoor(level, hero);
+        testEquipment(hero);
         testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false, false);
         assert new AutorunController().step(hero, level, true, false);

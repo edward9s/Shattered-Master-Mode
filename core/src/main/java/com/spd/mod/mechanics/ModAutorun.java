@@ -196,8 +196,6 @@ public class ModAutorun extends Buff {
             if (color != shownColor) {
                 shownColor = color;
                 setColor(color == 0xFFFFFF ? 0x386B56 : color);
-                for (ColorBlock bar : play) bar.hardlight(color);
-                for (ColorBlock bar : pause) bar.hardlight(color);
             }
             for (ColorBlock bar : play) bar.visible = !run;
             for (ColorBlock bar : pause) bar.visible = run;

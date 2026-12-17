@@ -123,7 +123,12 @@ final class AutorunEquipment {
         if (conflict) seal.setGlyph(null);
         if (current.detachSeal() != seal) throw new IllegalStateException("Unexpected seal");
         next.affixSeal(seal);
-        if (conflict) next.inscribe(nextGlyph);
+        if (conflict) {
+            next.inscribe(nextGlyph);
+            if (current.glyph != oldGlyph || next.glyph != nextGlyph) {
+                throw new IllegalStateException("Conflicting armor glyph was overwritten");
+            }
+        }
         if (next.doEquip(hero)) return true;
         if (next.detachSeal() != seal) throw new IllegalStateException("Cannot restore seal");
         next.inscribe(nextGlyph);

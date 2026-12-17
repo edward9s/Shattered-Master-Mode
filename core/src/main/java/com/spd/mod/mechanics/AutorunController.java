@@ -62,6 +62,8 @@ final class AutorunController implements Callback {
         path.prepare(hero);
         // An immediate threat that cannot be fought takes priority over loot and combat.
         if (path.dangerous(hero.pos)) {
+            path.discardRoute();
+            opponent = null;
             int escape = path.escape(hero.pos);
             if (escape >= 0) return walk(hero, escape);
             GLog.w("Autorun stopped: no safe retreat.");

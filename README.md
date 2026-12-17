@@ -100,11 +100,14 @@ Use `--out` to choose another output path.
 
 ### Autorun
 
-Apply `ModAutorun` to the hero from the buff menu or use `affect ModAutorun` in the Debug Console. Tap the running icon to configure it. Both switches default to off and are saved with the hero.
+Apply `ModAutorun` to the hero from the buff menu or use `affect ModAutorun` in the Debug Console. Tap the running icon to configure it. Run, Clear and Combo default to off and are saved with the hero. The buff icon and side tag are yellow for Run, red when Clear is selected, and neutral otherwise.
 
 - **Run** and the play/pause tag control the same switch. Run fights awake enemies, picks up items, opens doors and containers, tramples grass and explores. It uses matching keys through native actions first. Uncollected keys on this floor defer the corresponding locks. Only confirmed exhaustion permits a free locked chest or ordinary iron door. Unknown key rules get a native attempt. Tombs and remains can still trigger native effects. Shops are left alone.
 - **Clear** lets Run descend after exploration. Carrying the Amulet prioritizes the way back up. Without Run, Clear has no effect.
-- If **Assassinate** is enabled, Run can use its turn-free attack. When walking fails, Run can flash to safe loot or grass and back, leaving crystal doors intact. Clear also checks unexplored cells and stairs. Each buff works independently.
+- **Combo** enables the turn-free automatic attack only if Assassinate is also enabled. With Combo off, normal combat remains available.
+- When walking fails, enabled Assassinate can still flash to safe, known loot (including chests) or grass and back, even with Combo off. Clear also checks unexplored cells and stairs. Each buff works independently.
+- Run avoids invulnerable and infinitely evasive enemies, searches observed hidden doors using the native search action, and equips better usable weapons and armor while idle.
+- Autorun-initiated descents attempt the native region story Continue action; unrelated windows and errors are never dismissed.
 - After a failed pickup with a full pack, one spare stack goes into Last Stand storage, otherwise ModAnkh storage. With neither available, eligible stacks can go to the next regular floor. Potions and scrolls never go down the chasm. Equipped, quickslotted and unique items, keys, bags and ModAnkh stay with the hero.
 
 Autorun does not heal the hero or solve custom boss mechanics. When no action is available, Run switches off. Toggle it again after resolving the obstruction. Rebuild the Injection Kit to include the new classes.
