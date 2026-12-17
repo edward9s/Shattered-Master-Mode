@@ -486,6 +486,10 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testRemoteAttack(level, hero);
+        assert AutorunRanged.directWand("com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfMagicMissile");
+        assert !AutorunRanged.directWand("com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning");
+        assert AutorunRanged.directMissile("com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.ThrowingKnife");
+        assert !AutorunRanged.directMissile("com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.ForceCube");
         testEquipment(hero);
         testStrength(hero);
         testTrinketPolicy(level, hero);

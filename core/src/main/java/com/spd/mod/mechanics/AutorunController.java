@@ -31,6 +31,7 @@ final class AutorunController implements Callback {
     private final AutorunEquipment equipment = new AutorunEquipment();
     private final AutorunConsumables consumables = new AutorunConsumables();
     private final AutorunTrinket trinket = new AutorunTrinket();
+    private final AutorunRanged ranged = new AutorunRanged();
     private boolean[] deferred;
     private int attempted = -1;
     private int returnCell = -1;
@@ -103,6 +104,10 @@ final class AutorunController implements Callback {
                 misses++;
                 return submit(hero, new HeroAction.Attack(enemy));
             }
+            if (ranged.attack(hero, enemy)) {
+                misses++;
+                return true;
+            }
         } else {
             opponent = null;
         }
@@ -119,7 +124,7 @@ final class AutorunController implements Callback {
             return false;
         }
 
-        if (pursueAttack(hero, level)) return true;
+        if (pursueAttack(hero, level, combo)) return true;
         path.surveyed[hero.pos] = true;
         if (!path.gassed(hero.pos) && path.safe(hero.pos)
                 && consumables.drinkStrength(hero)) return true;
@@ -213,7 +218,7 @@ final class AutorunController implements Callback {
 
     /** Pursue only an observed ranged attack, never a mob's hidden movement.
      * At most six steps per observation; an unreachable attacker cannot block Clear. */
-    private boolean pursueAttack(Hero hero, Level level) {
+    private boolean pursueAttack(Hero hero, Level level, boolean combo) {
         ModAutorun buff = ModAutorun.find(hero);
         ModAutorun.Attack attack = buff == null ? null : buff.takeAttack();
         if (attack != null) {
@@ -229,6 +234,46 @@ final class AutorunController implements Callback {
             return false;
         }
         path.allowGas(false);
+        // Never aim at the mob's new hidden position. A fresh attack is
+        // evidence only for the cell from which it was actually launched.
+        Mob source = remote.mob;
+        if (source.pos == remote.cell && source.invisible <= 0 && source.state != source.SLEEPING) {
+            ModAutoAttack ability = ability(hero);
+            if (ability != null) {
+                int landing = ability.landing(source);
+                if (combo && path.attackLanding(landing) && protect(hero, landing)) {
+                    remote = null;
+                    animating = true;
+                    started = System.nanoTime();
+                    ability.strike(source, landing, this);
+                    return true;
+                }
+                if (landing != hero.pos && path.attackLanding(landing)
+                        && level.distance(landing, source.pos) < level.distance(hero.pos, source.pos)) {
+                    if (flash(hero, ability, landing)) {
+                        remote = null;
+                        return true;
+                    }
+                }
+                // The assassin path may not exist through walls. A safe
+                // adjacent landing is enough for native combat next turn.
+                for (int cell = 0; cell < level.length(); cell++) {
+                    if (cell != hero.pos && level.distance(cell, remote.cell) == 1
+                            && path.attackLanding(cell) && flash(hero, ability, cell)) {
+                        remote = null;
+                        return true;
+                    }
+                }
+            }
+            if (hero.canAttack(source)) {
+                remote = null;
+                return submit(hero, new HeroAction.Attack(source));
+            }
+            if (ranged.attack(hero, source)) {
+                remote = null;
+                return true;
+            }
+        }
         path.scan(hero.pos);
         int best = -1, distance = level.distance(hero.pos, remote.cell);
         for (int i = 1; i < path.size; i++) {

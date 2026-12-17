@@ -319,6 +319,13 @@ final class AutorunPath {
         return !occupied[p] && level.insideMap(p) && safe(p);
     }
 
+    // An observed attack justifies approaching the source even when its
+    // neighbouring landing tile has not yet been revealed.
+    boolean attackLanding(int cell) {
+        return cell >= 0 && cell < occupied.length && level.insideMap(cell)
+                && !occupied[cell] && safeTerrain(cell);
+    }
+
     int unexplored() {
         for (int p = 0; p < parent.length; p++) {
             if (!level.visited[p] && !surveyed[p] && !occupied[p] && level.insideMap(p)

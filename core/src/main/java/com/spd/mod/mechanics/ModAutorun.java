@@ -165,7 +165,7 @@ public class ModAutorun extends Buff {
     }
 
     // A targeting cursor also accepts map input. Never submit an action to it.
-    private static final class MapInput {
+    static final class MapInput {
         static final Field selector = field("cellSelector");
         static final Field listener = field("defaultCellListener");
 
@@ -179,9 +179,13 @@ public class ModAutorun extends Buff {
             }
         }
 
-        static boolean ready() throws IllegalAccessException {
+        static CellSelector map() throws IllegalAccessException {
             if (selector == null || listener == null) throw new IllegalAccessException();
-            CellSelector map = (CellSelector) selector.get(null);
+            return (CellSelector) selector.get(null);
+        }
+
+        static boolean ready() throws IllegalAccessException {
+            CellSelector map = map();
             return map != null && map.enabled && map.listener != null
                     && map.listener == listener.get(null);
         }
