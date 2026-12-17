@@ -57,6 +57,8 @@ final class AutorunPath {
     private static final int HERO_LOCK = terrain("HERO_LKD_DR");
     private static final int CRYSTAL_DOOR = terrain("CRYSTAL_DOOR");
     static final int DOOR = terrain("DOOR");
+    private static final int OPEN_DOOR = terrain("OPEN_DOOR");
+    private static final int EMPTY = terrain("EMPTY");
     private static final int SECRET_DOOR = terrain("SECRET_DOOR");
     private static final int EMPTY_SP = terrain("EMPTY_SP");
 
@@ -433,6 +435,11 @@ final class AutorunPath {
         if (level.map[p] == CRYSTAL_DOOR) return AutorunKeys.Kind.CRYSTAL;
         if (level.map[p] == LOCKED_DOOR) return AutorunKeys.Kind.IRON;
         return null;
+    }
+
+    boolean openedDoor(int p) {
+        int tile = level.map[p];
+        return tile == DOOR || tile == OPEN_DOOR || tile == EMPTY;
     }
 
     boolean locked(int p) {

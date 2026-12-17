@@ -49,6 +49,47 @@ public class AutorunTest {
         }
     }
 
+    private static void testDoorEntry(Level level, Hero hero) {
+        int old = level.map[22];
+        boolean passable = level.passable[22];
+        boolean solid = level.solid[22];
+        boolean avoid = level.avoid[22];
+        hero.pos = 23;
+        for (int mode = 0; mode < 4; mode++) {
+            hero.pos = 23;
+            Notes.reset();
+            Level.set(22, mode == 2 ? Terrain.CRYSTAL_DOOR : Terrain.LOCKED_DOOR);
+            if (mode == 0 || mode == 3) Notes.add(new IronKey(Dungeon.depth));
+            if (mode == 2) Notes.add(new CrystalKey(Dungeon.depth));
+            AutorunController controller = new AutorunController();
+            assert controller.step(hero, level, false, false);
+            if (mode != 1) {
+                assert hero.curAction instanceof HeroAction.Unlock && hero.curAction.dst == 22;
+                if (mode != 3) {
+                    Level.set(22, mode == 2 ? Terrain.EMPTY : Terrain.DOOR);
+                    Notes.reset();
+                }
+            } else {
+                assert level.map[22] == Terrain.DOOR;
+            }
+            // A new loot target on the opposite side must not override successful entry.
+            Heap loot = new Heap();
+            loot.pos = 25;
+            loot.items.add(new Item());
+            level.heaps.put(25, loot);
+            assert controller.step(hero, level, false, false);
+            assert hero.curAction instanceof HeroAction.Move;
+            assert hero.curAction.dst == (mode == 3 ? 24 : 22);
+            level.heaps.remove(25);
+        }
+        Notes.reset();
+        Level.set(22, old);
+        level.passable[22] = passable;
+        level.solid[22] = solid;
+        level.avoid[22] = avoid;
+        hero.pos = 24;
+    }
+
     private static void testCrystalDoor(Level level, Hero hero, Ability ability) throws Exception {
         int door;
         try {
@@ -1014,6 +1055,8 @@ public class AutorunTest {
         assert level.map[22] == Terrain.DOOR;
         Notes.reset();
         level.map[22] = Terrain.EMPTY;
+        testDoorEntry(level, hero);
+        hero.pos = 23;
         testCrystalDoor(level, hero, ability);
         hero.pos = 24;
         level.visited[22] = level.heroFOV[22] = false;

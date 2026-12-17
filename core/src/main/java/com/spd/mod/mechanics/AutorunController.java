@@ -42,6 +42,7 @@ final class AutorunController implements Callback {
     private final AutorunShop shop = new AutorunShop();
     private boolean[] deferred;
     private int attempted = -1;
+    private int entryDoor = -1, entryStand = -1;
     private int returnCell = -1;
     private int destination = -1;
     private int from = -1, next = -1;
@@ -162,6 +163,7 @@ final class AutorunController implements Callback {
         opponent = null;
 
         if (pursueAttack(hero, level, combo)) return true;
+        if (enterUnlockedDoor(hero)) return true;
         path.surveyed[hero.pos] = true;
         if (!path.inBlob(hero.pos) && path.safe(hero.pos)
                 && consumables.drinkStrength(hero)) return true;
@@ -486,6 +488,27 @@ final class AutorunController implements Callback {
         return -1;
     }
 
+    // Resume an automatic unlock on the next safe native input opportunity.
+    // An iron lock becomes DOOR, a crystal lock normally becomes EMPTY.
+    // Consume the intent once, even if combat, a failed unlock or a changed
+    // doorway prevents entry. No host unlock callback patch is needed.
+    private boolean enterUnlockedDoor(Hero hero) {
+        int door = entryDoor;
+        int stand = entryStand;
+        entryDoor = entryStand = -1;
+        if (door < 0 || hero.pos != stand || hero.rooted
+                || path.level.distance(hero.pos, door) != 1 || !path.openedDoor(door)
+                || Actor.findChar(door) != null) return false;
+        path.allowTraps(false);
+        path.allowBlobs(false);
+        if (!path.canFlash(door) || !path.safe(hero.pos)) return false;
+        path.discardRoute();
+        destination = -1;
+        routeItem = null;
+        routeType = null;
+        return walk(hero, door);
+    }
+
     private boolean explore(Hero hero, Level level, boolean clear, boolean returning, Heap here) {
         path.scan(hero.pos);
         if (returning && !level.locked && stairs(hero, level, true, ability(hero))) return true;
@@ -529,6 +552,11 @@ final class AutorunController implements Callback {
             if (state == State.ON_FLOOR || (kind == Kind.CRYSTAL && state == State.EMPTY)) continue;
             int stand = path.stand(i);
             if (stand != hero.pos) return move(hero, stand);
+            if (kind != null) {
+                entryDoor = door;
+                entryStand = hero.pos;
+                path.discardRoute();
+            }
             if (kind == Kind.IRON && AutorunPath.DOOR >= 0 && state == State.EMPTY) {
                 Level.set(door, AutorunPath.DOOR);
                 GameScene.updateMap(door);
