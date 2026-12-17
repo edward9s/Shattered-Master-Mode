@@ -1,6 +1,8 @@
 package com.spd.mod.mechanics;
 
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.NPC;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
@@ -23,7 +25,9 @@ final class AutorunPath {
     private final int[] parent;
     private final boolean[] edges;
     private final int[] doors, stands;
-    private final ArrayList<int[]> hazards = new ArrayList<>();
+    private final ArrayList<Blob> hazards = new ArrayList<>();
+    private boolean allowGas;
+    private boolean hasGas;
     private final int[] terrainSnapshot;
     private final boolean[] visitedSnapshot, mappedSnapshot;
     private int remaining;
@@ -83,12 +87,15 @@ final class AutorunPath {
 
     void prepare(Hero hero) {
         hazards.clear();
+        hasGas = false;
         Arrays.fill(danger, false);
         Arrays.fill(occupied, false);
         threats.clear();
         for (Blob blob : level.blobs.values()) {
-            if ((blob instanceof Fire || blob instanceof ToxicGas || blob instanceof CorrosiveGas
-                    || blob instanceof ParalyticGas) && blob.cur != null) hazards.add(blob.cur);
+            if ((blob instanceof Fire || gas(blob)) && blob.cur != null) {
+                hazards.add(blob);
+                if (gas(blob) && blob.volume > 0) hasGas = true;
+            }
         }
         for (Mob mob : level.mobs) {
             occupied[mob.pos] = true;
@@ -112,6 +119,35 @@ final class AutorunPath {
                 }
             }
         }
+    }
+
+    private static boolean gas(Blob blob) {
+        return blob instanceof ToxicGas || blob instanceof CorrosiveGas || blob instanceof ParalyticGas;
+    }
+
+    boolean hasGas() { return hasGas; }
+
+    void allowGas(boolean allow) {
+        if (allowGas != allow) discardRoute();
+        allowGas = allow;
+    }
+
+    // Refresh only for an actual gas exposure, never merely for planning.
+    // Check the host game's native immunity before issuing the action.
+    boolean protect(Hero hero, int p) {
+        boolean needed = false;
+        for (Blob blob : hazards) {
+            if (gas(blob) && blob.cur[p] > 0
+                    && (!hero.isImmune(blob.getClass()) || hero.buff(BlobImmunity.class) != null)) {
+                needed = true;
+                break;
+            }
+        }
+        if (needed) Buff.prolong(hero, BlobImmunity.class, 5f);
+        for (Blob blob : hazards) {
+            if (gas(blob) && blob.cur[p] > 0 && !hero.isImmune(blob.getClass())) return false;
+        }
+        return true;
     }
 
     boolean dangerous(int p) { return danger[p]; }
@@ -186,7 +222,8 @@ final class AutorunPath {
         Trap trap = level.traps.get(p, null);
         if (trap != null && trap.active) return false;
         for (int i = 0; i < hazards.size(); i++) {
-            if (hazards.get(i)[p] > 0) return false;
+            Blob blob = hazards.get(i);
+            if (blob.cur[p] > 0 && !(allowGas && gas(blob))) return false;
         }
         return true;
     }

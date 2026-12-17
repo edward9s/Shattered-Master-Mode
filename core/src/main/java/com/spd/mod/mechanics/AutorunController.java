@@ -60,11 +60,17 @@ final class AutorunController implements Callback {
         if (hero.pos == from) path.blocked[next] = true;
         from = -1;
         path.prepare(hero);
+        if (!protect(hero, hero.pos)) return false;
         // An immediate threat that cannot be fought takes priority over loot and combat.
         if (path.dangerous(hero.pos)) {
             path.discardRoute();
             opponent = null;
+            path.allowGas(false);
             int escape = path.escape(hero.pos);
+            if (escape < 0 && path.hasGas()) {
+                path.allowGas(true);
+                escape = path.escape(hero.pos);
+            }
             if (escape >= 0) return walk(hero, escape);
             GLog.w("Autorun stopped: no safe retreat.");
             return false;
@@ -81,7 +87,7 @@ final class AutorunController implements Callback {
             ModAutoAttack ability = combo ? ability(hero) : null;
             if (ability != null) {
                 int landing = ability.landing(enemy);
-                if (landing >= 0 && path.safe(landing)) {
+                if (landing >= 0 && path.safe(landing) && protect(hero, landing)) {
                     misses++;
                     animating = true;
                     started = System.nanoTime();
@@ -98,13 +104,13 @@ final class AutorunController implements Callback {
         }
 
         if (enemy != null) {
-            path.scan(hero.pos);
-            for (int i = 1; i < path.size; i++) {
-                int p = path.cells[i];
-                if (level.distance(p, enemy.pos) == 1) {
-                    return move(hero, p);
-                }
+            path.allowGas(false);
+            int approach = approach(hero, level, enemy);
+            if (approach < 0 && path.hasGas()) {
+                path.allowGas(true);
+                approach = approach(hero, level, enemy);
             }
+            if (approach >= 0) return move(hero, approach);
             GLog.w("Autorun stopped: no safe approach to enemy.");
             return false;
         }
@@ -150,6 +156,41 @@ final class AutorunController implements Callback {
                 || !otherPriority(hero, level, hero.pos))) {
             return collect(hero, level, here);
         }
+        // Exhaust ordinary routes before considering protected gas crossings.
+        path.allowGas(false);
+        if (explore(hero, level, clear, returning, here)) return true;
+        if (path.hasGas()) {
+            path.allowGas(true);
+            if (explore(hero, level, clear, returning, here)) return true;
+        }
+        if (!clear || level.locked || returning) return false;
+        if (pendingKey(level)) {
+            GLog.w("Autorun stopped: a floor key could not be collected.");
+            return false;
+        }
+        ModAutoAttack ability = ability(hero);
+        // Prefer an ordinary exit route even after the protected search.
+        path.allowGas(false);
+        path.scan(hero.pos);
+        if (stairs(hero, level, false, ability)) return true;
+        if (path.hasGas()) {
+            path.allowGas(true);
+            path.scan(hero.pos);
+            return stairs(hero, level, false, ability);
+        }
+        return false;
+    }
+
+    private int approach(Hero hero, Level level, Mob enemy) {
+        path.scan(hero.pos);
+        for (int i = 1; i < path.size; i++) {
+            int p = path.cells[i];
+            if (level.distance(p, enemy.pos) == 1) return p;
+        }
+        return -1;
+    }
+
+    private boolean explore(Hero hero, Level level, boolean clear, boolean returning, Heap here) {
         path.scan(hero.pos);
         if (returning && !level.locked && stairs(hero, level, true, null)) return true;
         if (path.searchHere(hero.pos)) {
@@ -217,11 +258,31 @@ final class AutorunController implements Callback {
             }
             if (returnCell >= 0) {
                 int back = returnCell;
-                returnCell = -1;
-                if (!path.reached(back) && path.canFlash(back) && ability.flash(back)) return true;
+                if (path.reached(back)) {
+                    returnCell = -1;
+                } else if (path.canFlash(back) && protect(hero, back) && ability.flash(back)) {
+                    returnCell = -1;
+                    return true;
+                }
             }
         }
-        return clear && !level.locked && !returning && stairs(hero, level, false, ability);
+        return false;
+    }
+
+    private boolean pendingKey(Level level) {
+        for (Heap heap : keys.heaps(level)) {
+            if (heap.type == Heap.Type.FOR_SALE || !(heap.seen || level.heroFOV[heap.pos])) continue;
+            for (Item item : heap.items) {
+                if (item instanceof Key && ((Key) item).depth == Dungeon.depth) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean protect(Hero hero, int cell) {
+        if (path.protect(hero, cell)) return true;
+        GLog.w("Autorun stopped: native gas immunity is unavailable.");
+        return false;
     }
 
     private ModAutoAttack ability(Hero hero) {
@@ -271,7 +332,7 @@ final class AutorunController implements Callback {
 
     private boolean flash(Hero hero, ModAutoAttack ability, int cell) {
         int origin = hero.pos;
-        if (!ability.flash(cell)) return false;
+        if (!protect(hero, cell) || !ability.flash(cell)) return false;
         if (returnCell < 0) returnCell = origin;
         path.surveyed[cell] = true;
         return true;
@@ -306,7 +367,7 @@ final class AutorunController implements Callback {
         } else if (!AutorunInventory.ordinaryExit(level, cell)) return false;
         if (hero.pos != cell) {
             if (path.reached(cell)) return move(hero, cell);
-            return ability != null && path.canFlash(cell) && ability.flash(cell);
+            return ability != null && path.canFlash(cell) && protect(hero, cell) && ability.flash(cell);
         }
         if (level.heaps.get(cell, null) != null || !hero.handle(cell)) return false;
         transitioning = true;
@@ -345,6 +406,7 @@ final class AutorunController implements Callback {
     }
 
     private boolean walk(Hero hero, int cell) {
+        if (!protect(hero, cell)) return false;
         from = hero.pos;
         next = cell;
         return submit(hero, new HeroAction.Move(next));

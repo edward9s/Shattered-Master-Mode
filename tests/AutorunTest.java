@@ -203,6 +203,71 @@ public class AutorunTest {
         level.passable[26] = passable;
     }
 
+    private static void testGas(Level level, Hero hero) {
+        com.shatteredpixel.shatteredpixeldungeon.actors.blobs.ToxicGas gas =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.blobs.ToxicGas();
+        gas.cur = new int[level.length()];
+        gas.cur[25] = gas.cur[26] = 5;
+        gas.volume = 10;
+        level.blobs.put(gas.getClass(), gas);
+        hero.pos = 24;
+        Heap chest = new Heap();
+        chest.pos = 26;
+        chest.type = Heap.Type.CHEST;
+        chest.items.add(new Item());
+        level.heaps.put(26, chest);
+        Heap safe = new Heap();
+        safe.pos = 23;
+        safe.items.add(new Item());
+        level.heaps.put(23, safe);
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 23;
+        assert hero.buff(com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class) == null;
+        level.heaps.remove(23);
+        hero.pos = 23;
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 24;
+        hero.pos = 24;
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 25;
+        assert hero.isImmune(gas.getClass());
+        hero.pos = 25;
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 26;
+        hero.pos = 26;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest;
+        chest.type = Heap.Type.HEAP;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
+        level.heaps.remove(26);
+        assert controller.step(hero, level, true, false) && hero.curAction.dst == 25;
+        Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
+        level.blobs.clear();
+
+        // Flash is independent of Combo, and the landing must be protected.
+        hero.pos = 24;
+        level.pit[25] = true;
+        level.blobs.put(gas.getClass(), gas);
+        chest.type = Heap.Type.CHEST;
+        level.heaps.put(26, chest);
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        assert new AutorunController().step(hero, level, false, false);
+        assert ability.flashed == 26 && hero.isImmune(gas.getClass());
+        assert ability.strikes == 0;
+        ability.detach();
+        Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
+        level.blobs.clear();
+        level.pit[25] = false;
+
+        // Optional inaccessible loot does not prevent descent; a known floor key does.
+        hero.pos = 24;
+        level.pit[26] = true;
+        assert new AutorunController().step(hero, level, true, false) && hero.curAction.dst == 25;
+        chest.type = Heap.Type.HEAP;
+        chest.items.clear();
+        chest.items.add(new IronKey(2));
+        assert !new AutorunController().step(hero, level, true, false);
+        level.pit[26] = false;
+        level.heaps.remove(26);
+    }
+
     private static void testEquipment(Hero hero) {
         com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger dagger =
                 new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
@@ -264,6 +329,7 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testEquipment(hero);
+        testGas(level, hero);
         testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false, false);
         assert new AutorunController().step(hero, level, true, false);
