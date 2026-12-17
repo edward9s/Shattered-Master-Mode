@@ -22,13 +22,14 @@ import com.watabou.utils.Bundle;
 import com.watabou.utils.Callback;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Constructor;
 
 /** Only the user choices survive a reload. The scene owns the controller. */
 public class ModAutorun extends Buff {
     private volatile boolean run;
     private Attack attack;
-    private boolean clear;
-    private boolean combo;
+    private volatile boolean clear;
+    private volatile boolean combo;
     private volatile RunTag tag;
     private volatile boolean pending;
 
@@ -69,6 +70,8 @@ public class ModAutorun extends Buff {
             if (buff.run) buff.attack = new Attack((Mob) attacker, level);
         }
     }
+
+    synchronized boolean hasAttack() { return attack != null; }
 
     synchronized Attack takeAttack() {
         Attack result = attack;
@@ -164,6 +167,48 @@ public class ModAutorun extends Buff {
         });
     }
 
+    // Load the optional subclass only on hosts that supply it. The normal
+    // controller never links to TargetActTriggerBuff or AutorunMotion.
+    private static final class Motion {
+        static final Constructor<? extends Buff> constructor = resolve();
+        private static Constructor<? extends Buff> resolve() {
+            try {
+                return Class.forName("com.spd.mod.mechanics.AutorunMotion")
+                        .asSubclass(Buff.class).getConstructor();
+            } catch (ReflectiveOperationException | LinkageError | SecurityException e) {
+                return null;
+            }
+        }
+    }
+
+    void installMotion(Hero hero, AutorunController controller) {
+        RunTag current = tag;
+        if (!run || target != hero || current == null || current.controller != controller
+                || Motion.constructor == null) return;
+        Class<? extends Buff> type = Motion.constructor.getDeclaringClass();
+        for (Buff buff : hero.buffs(Buff.class)) if (type.isInstance(buff)) return;
+        try {
+            Motion.constructor.newInstance().attachTo(hero);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            GLog.w("Autorun: continuous motion hook unavailable: " + e);
+        }
+    }
+
+    boolean continueMotion(Hero hero) {
+        RunTag current = tag;
+        if (!run || target != hero || hero != Dungeon.hero || current == null
+                || current.parent != Game.scene() || !(Game.scene() instanceof GameScene)
+                || hero.sprite == null || hero.sprite.isMoving
+                || !hero.isAlive() || GameScene.interfaceBlockingHero() || hasAttack()) return false;
+        try {
+            if (!MapInput.normal()) return false;
+        } catch (IllegalAccessException e) {
+            return false;
+        }
+        AutorunController controller = current.controller;
+        return controller != null && controller.continueMotion(hero, Dungeon.level, clear);
+    }
+
     // A targeting cursor also accepts map input. Never submit an action to it.
     static final class MapInput {
         static final Field selector = field("cellSelector");
@@ -184,6 +229,11 @@ public class ModAutorun extends Buff {
             return (CellSelector) selector.get(null);
         }
 
+        static boolean normal() throws IllegalAccessException {
+            CellSelector map = map();
+            return map != null && map.listener != null && map.listener == listener.get(null);
+        }
+
         static boolean ready() throws IllegalAccessException {
             CellSelector map = map();
             return map != null && map.enabled && map.listener != null
@@ -194,7 +244,7 @@ public class ModAutorun extends Buff {
     private final class RunTag extends Tag {
         private final ColorBlock[] play = new ColorBlock[5];
         private final ColorBlock[] pause = new ColorBlock[2];
-        private AutorunController controller;
+        private volatile AutorunController controller;
         private int shownColor = -1;
 
         RunTag() {

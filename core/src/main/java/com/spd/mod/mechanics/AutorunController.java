@@ -43,6 +43,8 @@ final class AutorunController implements Callback {
     private int returnCell = -1;
     private int destination = -1;
     private int from = -1, next = -1;
+    private volatile HeroAction.Move motion;
+    private boolean motionContinued;
     private boolean transitioning;
     private boolean routeClear, routeReturning, routeLocked;
     private Item routeItem;
@@ -77,7 +79,14 @@ final class AutorunController implements Callback {
         }
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
         path.prepare(hero);
-        if (hero.pos == from) path.failed(next);
+        if (hero.pos == from) {
+            // A native interruption can cancel a continuation before it moves.
+            // Retry through the ordinary controller before blocking the tile.
+            if (motionContinued) path.discardRoute();
+            else path.failed(next);
+        }
+        motion = null;
+        motionContinued = false;
         from = -1;
         if (!protect(hero, hero.pos)) return false;
         // An immediate threat that cannot be fought takes priority over loot and combat.
@@ -254,6 +263,45 @@ final class AutorunController implements Callback {
         if (rescueLoot(hero, level, false)) return true;
         GLog.w("Autorun stopped: no usable route to the down stairs.");
         return false;
+    }
+
+    /** Called inside Hero.act, before native observation and action dispatch.
+     * Only replace our own completed adjacent Move; never execute actions here. */
+    boolean continueMotion(Hero hero, Level level, boolean clear) {
+        HeroAction.Move previous = motion;
+        if (previous == null || hero.curAction != previous || path == null || path.level != level
+                || transitioning || hero.rooted || hero.paralysed > 0 || hero.resting) return false;
+        if (hero.pos == from) return true; // first native turn of the submitted move
+        if (hero.pos != next || hero.ready || !path.hasRoute() || opponent != null
+                || remote != null || clear != routeClear || level.locked != routeLocked
+                || (clear && hero.belongings.getItem(Amulet.class) != null) != routeReturning)
+            return false;
+
+        path.prepare(hero);
+        // The native FOV refresh follows this hook. Only travel across already
+        // visited floor, and yield to any visible non-allied creature or nearby
+        // creature (including an unseen one). Native new-enemy detection still
+        // interrupts the replacement Move normally.
+        for (Mob mob : level.mobs) {
+            if (mob.isAlive() && mob.alignment != Char.Alignment.ALLY
+                    && (level.heroFOV[mob.pos] || level.distance(hero.pos, mob.pos) <= 2))
+                return false;
+        }
+        keys.reset();
+        if (!unchangedLoot(hero, level)) return false;
+        int cell = path.motionStep(hero.pos);
+        if (cell < 0 || level.heaps.get(hero.pos, null) != null
+                || level.heaps.get(cell, null) != null
+                || level.getTransition(hero.pos) != null || level.getTransition(cell) != null)
+            return false;
+        if (path.resume(hero.pos) != cell) return false;
+        path.surveyed[hero.pos] = true;
+        from = hero.pos;
+        next = cell;
+        motionContinued = true;
+        motion = new HeroAction.Move(cell);
+        hero.curAction = motion;
+        return true;
     }
 
     private boolean returnFromFlash(Hero hero, Level level) {
@@ -709,7 +757,13 @@ final class AutorunController implements Callback {
         if (!protect(hero, cell)) return false;
         from = hero.pos;
         next = cell;
-        return submit(hero, new HeroAction.Move(next));
+        motionContinued = false;
+        motion = new HeroAction.Move(next);
+        if (path.hasRoute() && opponent == null) {
+            ModAutorun owner = ModAutorun.find(hero);
+            if (owner != null) owner.installMotion(hero, this);
+        }
+        return submit(hero, motion);
     }
 
     private boolean submit(Hero hero, HeroAction action) {

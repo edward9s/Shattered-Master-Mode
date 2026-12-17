@@ -147,6 +147,42 @@ public class AutorunTest {
         Dungeon.gold = gold;
     }
 
+    private static void testMotion(Level level, Hero hero) {
+        // Use a separate corridor without transitions, so a normal move can
+        // be continued in the native turn rather than returning to ready().
+        ArrayList<LevelTransition> transitions = new ArrayList<>(level.transitions);
+        level.transitions.clear();
+        boolean ready = hero.ready;
+        Heap loot = new Heap();
+        loot.pos = 26;
+        loot.items.add(new Item());
+        level.heaps.put(26, loot);
+        hero.pos = 22;
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 23;
+        assert controller.continueMotion(hero, level, false); // initial native turn
+        hero.pos = 23;
+        hero.ready = false;
+        assert controller.continueMotion(hero, level, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 24;
+        hero.pos = 24;
+        HeroAction manual = new HeroAction.Move(22);
+        hero.curAction = manual;
+        assert !controller.continueMotion(hero, level, false) && hero.curAction == manual;
+
+        hero.pos = 22;
+        controller = new AutorunController();
+        assert controller.step(hero, level, false, false);
+        hero.pos = 23;
+        level.pit[24] = true;
+        assert !controller.continueMotion(hero, level, false);
+        level.pit[24] = false;
+        level.heaps.remove(26);
+        level.transitions.addAll(transitions);
+        hero.pos = 24;
+        hero.ready = ready;
+    }
+
     private static void testRoute(Level level, Hero hero) {
         Heap loot = new Heap();
         loot.pos = 26;
@@ -825,6 +861,7 @@ public class AutorunTest {
         testTrinketPolicy(level, hero);
         testGas(level, hero);
         testRoute(level, hero);
+        testMotion(level, hero);
         assert !new AutorunController().step(hero, level, false, false);
         assert new AutorunController().step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;

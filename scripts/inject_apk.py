@@ -1170,6 +1170,17 @@ def detect_target_game_prefix(
     return game_prefix
 
 
+MOTION_DESCRIPTOR = "Lcom/spd/mod/mechanics/AutorunMotion;"
+
+
+def supports_autorun_motion(target_index, game_prefix):
+    trigger = target_index.get(injector.game_descriptor(game_prefix, "actors/buffs/TargetActTriggerBuff"))
+    hero = target_index.get(injector.game_descriptor(game_prefix, "actors/hero/Hero"))
+    return (trigger is not None and hero is not None
+            and "public" in trigger.methods.get(("onTargetAct", "()V"), frozenset())
+            and "->onTargetAct()V" in hero.text)
+
+
 def build_full_debug_payload(
     donor_index: dict[str, injector.SmaliClass],
     target_index: dict[str, injector.SmaliClass],
@@ -1182,14 +1193,16 @@ def build_full_debug_payload(
             "smm-inject-donor.apk does not. Replace the entire Injection Kit "
             "together; do not mix newer scripts with an older donor."
         )
+    if _current_game_prefix is None:
+        raise injector.InjectError("Target game package was not initialized")
+    if not supports_autorun_motion(target_index, _current_game_prefix):
+        donor_index = {desc: item for desc, item in donor_index.items()
+                       if desc != MOTION_DESCRIPTOR}
     _full_donor_payload = {
         desc: item
         for desc, item in donor_index.items()
         if desc.startswith(FULL_SMM_PREFIX)
     }
-
-    if _current_game_prefix is None:
-        raise injector.InjectError("Target game package was not initialized")
     donor_total = _full_donor_payload.get(injector.MOD_PARRY_RIPOSTE)
     if donor_total is None:
         raise injector.InjectError("SMM donor is missing ModParryRiposte")

@@ -156,6 +156,12 @@ def patch_sources(spd: Path, depth: int) -> None:
             shutil.copytree(source, spd / name, dirs_exist_ok=True)
             print(f"Copied {name}/ -> {spd / name}")
 
+    # The motion trigger is an optional native superclass, not a host patch.
+    trigger = spd / "core/src/main/java" / Path(*game_package.split(".")) / "actors/buffs/TargetActTriggerBuff.java"
+    if not trigger.is_file() or "void onTargetAct(" not in trigger.read_text(encoding="utf-8"):
+        (spd / "core/src/main/java/com/spd/mod/mechanics/AutorunMotion.java").unlink(missing_ok=True)
+        print("Optional Autorun continuous motion omitted: host has no turn trigger")
+
     changed = rebase_mod_sources(spd, game_package)
     print(f"Rebased {changed} SMM Java source file(s) to {game_package}")
 

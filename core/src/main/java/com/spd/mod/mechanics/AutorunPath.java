@@ -381,6 +381,22 @@ final class AutorunPath {
         return -1;
     }
 
+    // Continuations must be ordinary, previously visited floor with no
+    // hazards or hidden-door search pending. The native path remains authoritative.
+    int motionStep(int start) {
+        if (remaining == 0 || allowBlobs || allowTraps || !motionFloor(start)) return -1;
+        int cell = cells[remaining - 1];
+        return level.distance(start, cell) == 1 && motionFloor(cell) && !occupied[cell]
+                && !blocked[cell] && !adjacentSecret(start) && !adjacentSecret(cell) ? cell : -1;
+    }
+
+    private boolean motionFloor(int cell) {
+        return level.visited[cell] && level.passable[cell] && !level.solid[cell]
+                && !level.avoid[cell] && !danger[cell] && !hazard(cell) && !locked(cell)
+                && level.plants.get(cell, null) == null
+                && level.map[cell] != HIGH_GRASS && level.map[cell] != FURROWED_GRASS;
+    }
+
     int resume(int start) {
         if (remaining == 0) return -1;
         int p = cells[remaining-1];

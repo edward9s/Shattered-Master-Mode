@@ -309,7 +309,12 @@ def configure(public_module) -> None:
                     )
                     continue
 
-            feature_closure, unresolved = collect([root])
+            roots = [root]
+            if (feature == "autorun" and public_module.MOTION_DESCRIPTOR in donor_index
+                    and public_module.supports_autorun_motion(
+                        target_index, public_module._current_game_prefix)):
+                roots.append(public_module.MOTION_DESCRIPTOR)
+            feature_closure, unresolved = collect(roots)
             if unresolved:
                 injector.log(
                     f"Optional {label} skipped: unresolved donor classes: "

@@ -1337,14 +1337,29 @@ def _smm_dependencies(data: bytes, available: set[str]) -> set[str]:
     return deps
 
 
+MOTION_ENTRY = "com/spd/mod/mechanics/AutorunMotion.class"
+
+
+def supports_autorun_motion(target: Path, target_game_root: str) -> bool:
+    with zipfile.ZipFile(target) as archive:
+        trigger = target_game_root + "/actors/buffs/TargetActTriggerBuff.class"
+        hero = target_game_root + "/actors/hero/Hero.class"
+        return (trigger in archive.namelist() and hero in archive.namelist()
+                and b"onTargetAct" in archive.read(trigger)
+                and b"onTargetAct" in archive.read(hero))
+
+
 def build_ankh_payload(
     donor: zipfile.ZipFile,
     target_game_root: str,
+    motion_supported: bool = False,
 ) -> tuple[dict[str, bytes], dict[str, dict[str, bytes]]]:
     available = {
         name for name in donor.namelist()
         if name.startswith(FULL_SMM_CLASS_PREFIX) and name.endswith(".class")
     }
+    if not motion_supported:
+        available.discard(MOTION_ENTRY)
     root = injector.MOD_ANKH_ENTRY
     if root not in available:
         raise injector.InjectError("SMM donor JAR is missing ModAnkh")
@@ -1398,7 +1413,10 @@ def build_ankh_payload(
     optional_closures: dict[str, set[str]] = {}
     for feature, optional_root in optional_roots.items():
         if optional_root in available:
-            optional_closures[feature] = collect([optional_root])
+            roots = [optional_root]
+            if feature == "autorun" and MOTION_ENTRY in available:
+                roots.append(MOTION_ENTRY)
+            optional_closures[feature] = collect(roots)
         else:
             injector.log(
                 f"Optional {optional_labels[feature]} skipped: donor class is missing"
@@ -2894,7 +2912,7 @@ def run_ankh_only(
             )
         )
         core_payload, optional_payloads = build_ankh_payload(
-            donor, target_game_root
+            donor, target_game_root, supports_autorun_motion(target, target_game_root)
         )
 
     raw_core_jar = work / "rebased-ankh-core-payload.jar"
@@ -3126,11 +3144,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     zf.read(injector.MOD_ANKH_ENTRY), target_game_root
                 )
             )
+            motion_supported = supports_autorun_motion(target, target_game_root)
             payload_names = sorted(
                 name for name in zf.namelist()
                 if name.startswith(FULL_SMM_CLASS_PREFIX)
                 and name.endswith(".class")
                 and name != injector.MOD_ANKH_ENTRY
+                and (name != MOTION_ENTRY or motion_supported)
             )
             if not payload_names:
                 raise injector.InjectError("Donor JAR contains no SMM payload classes")
