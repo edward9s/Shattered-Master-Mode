@@ -29,6 +29,7 @@ final class AutorunController implements Callback {
     private boolean retried;
     private final AutorunKeys keys = new AutorunKeys();
     private final AutorunEquipment equipment = new AutorunEquipment();
+    private final AutorunTrinket trinket = new AutorunTrinket();
     private boolean[] deferred;
     private int attempted = -1;
     private int returnCell = -1;
@@ -139,6 +140,9 @@ final class AutorunController implements Callback {
         }
         pickup = null;
         retried = false;
+
+        if (!returning && !level.locked && !path.gassed(hero.pos) && path.safe(hero.pos)
+                && trinket.manage(hero, level)) return true;
 
         if (continuing && clear == routeClear && returning == routeReturning && level.locked == routeLocked
                 && unchangedLoot(hero, level)) {

@@ -107,6 +107,7 @@ Apply `ModAutorun` to the hero from the buff menu or use `affect ModAutorun` in 
 - **Combo** enables the turn-free automatic attack only if Assassinate is also enabled. With Combo off, normal combat remains available.
 - When walking fails, enabled Assassinate can still flash to safe, known loot (including chests) or grass and back, even with Combo off. Clear also checks unexplored cells and stairs. Each buff works independently.
 - Run avoids invulnerable and infinitely evasive enemies, searches observed hidden doors using the native search action, and equips better usable weapons and armor while idle.
+- On compatible trinket hosts, Run crafts the best of the catalyst's native persisted offers and upgrades the selected trinket while safe, using a discovered alchemy pot or a ready equipped toolkit and existing energy only. One recipe per turn; no seeds or potions are consumed for fuel. Missing or incompatible trinket APIs disable this optional operation without disabling Run.
 - Autorun-initiated descents attempt the native region story Continue action; unrelated windows and errors are never dismissed.
 - After a failed pickup with a full pack, one spare stack goes into Last Stand storage, otherwise ModAnkh storage. With neither available, eligible stacks can go to the next regular floor. Potions and scrolls never go down the chasm. Equipped, quickslotted and unique items, keys, bags and ModAnkh stay with the hero.
 

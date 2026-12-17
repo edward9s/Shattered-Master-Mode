@@ -273,6 +273,27 @@ public class AutorunTest {
         level.heaps.remove(26);
     }
 
+    private static void testTrinketPolicy(Level level) {
+        Item fallback = new Item();
+        Item lower = new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.MimicTooth();
+        Item higher = new com.shatteredpixel.shatteredpixeldungeon.items.trinkets.PetrifiedSeed();
+        assert AutorunTrinket.choose(Arrays.asList(fallback, lower, higher)) == higher;
+        assert AutorunTrinket.choose(Arrays.asList(fallback, lower)) == lower;
+        assert AutorunTrinket.choose(Collections.singletonList(fallback)) == fallback;
+
+        int old = level.map[22];
+        boolean visible = level.heroFOV[22], visited = level.visited[22], mapped = level.mapped[22];
+        level.map[22] = Terrain.ALCHEMY;
+        level.heroFOV[22] = level.visited[22] = level.mapped[22] = false;
+        assert !AutorunTrinket.knownPot(level, Terrain.ALCHEMY);
+        level.mapped[22] = true;
+        assert AutorunTrinket.knownPot(level, Terrain.ALCHEMY);
+        level.map[22] = old;
+        level.heroFOV[22] = visible;
+        level.visited[22] = visited;
+        level.mapped[22] = mapped;
+    }
+
     private static void testEquipment(Hero hero) {
         com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger dagger =
                 new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
@@ -334,6 +355,7 @@ public class AutorunTest {
         testAvoidance(level, hero);
         testSecretDoor(level, hero);
         testEquipment(hero);
+        testTrinketPolicy(level);
         testGas(level, hero);
         testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false, false);
