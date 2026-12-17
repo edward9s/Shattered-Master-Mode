@@ -1,6 +1,10 @@
 package com.spd.mod.mechanics;
 
+import com.shatteredpixel.shatteredpixeldungeon.Assets;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
+import com.watabou.noosa.audio.Sample;
+import java.lang.reflect.Method;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Preparation;
 import com.shatteredpixel.shatteredpixeldungeon.effects.Wound;
@@ -25,6 +29,8 @@ public class ModInstantKill extends Buff {
     private static final ThreadLocal<ArrayDeque<Char>> PRE_SHOWN_EXECUTION_WOUNDS =
             new ThreadLocal<>();
     private boolean instantKill = true;
+    private static boolean forceHitResolved;
+    private static Method forceHit;
 
     private static final class AttackContext {
         final Char attacker;
@@ -157,7 +163,8 @@ public class ModInstantKill extends Buff {
     @Override
     public String desc() {
         return "Successful attacks kill their target while enabled. "
-                + "The native attack still resolves its hit presentation and sound first.";
+                + "With Force Hit enabled, even an unsuccessful native attack kills its target. "
+                + "Native attack presentation runs first.";
     }
 
 
@@ -184,6 +191,42 @@ public class ModInstantKill extends Buff {
         }
         if (successful) {
             resolveSuccessfulAttack(context.attacker, context.defender);
+        } else if (forceHitEnabled(context.attacker)
+                && resolveSuccessfulAttack(context.attacker, context.defender)) {
+            if (context.defender.sprite != null && context.defender.sprite.visible) {
+                Sample.INSTANCE.play(Assets.Sounds.HIT);
+            }
+        }
+    }
+
+    // Force Hit is independently optional in minimal injection. Resolve its
+    // public capability without introducing a mandatory payload dependency.
+    private static synchronized boolean forceHitEnabled(Char attacker) {
+        if (attacker == null) return false;
+        if (!forceHitResolved) {
+            forceHitResolved = true;
+            try {
+                String name = ModInstantKill.class.getName();
+                Class<?> type = Class.forName(name.substring(0, name.lastIndexOf('.') + 1)
+                        + "ModForceHit", false, ModInstantKill.class.getClassLoader());
+                Method method = type.getMethod("isForceHitEnabled", Char.class);
+                if (method.getReturnType() != boolean.class
+                        || !java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                    throw new NoSuchMethodException("isForceHitEnabled");
+                forceHit = method;
+            } catch (ClassNotFoundException absent) {
+                // Instant Kill alone remains supported.
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                GLog.w("Instant Kill Force Hit bridge unavailable: " + e);
+            }
+        }
+        if (forceHit == null) return false;
+        try {
+            return Boolean.TRUE.equals(forceHit.invoke(null, attacker));
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            forceHit = null;
+            GLog.w("Instant Kill Force Hit bridge disabled: " + e);
+            return false;
         }
     }
 
