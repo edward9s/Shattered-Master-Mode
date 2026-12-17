@@ -42,13 +42,15 @@ final class AutorunRing {
 
     boolean manage(Hero hero) {
         if (disabled || hero.belongings.lostInventory()) return false;
-        AutorunInventory.Entry entry = best(hero);
-        if (entry == null) return false;
-        Item item = entry.item;
+        AutorunInventory.Entry entry;
+        Item item;
         Method equip;
         try {
             if (!available(slot(hero, "ring"), slot(hero, "misc"), slot(hero, "artifact")))
                 return false;
+            entry = best(hero);
+            if (entry == null) return false;
+            item = entry.item;
             equip = item.getClass().getMethod("doEquip", Hero.class);
             if (equip.getReturnType() != boolean.class)
                 throw new NoSuchMethodException("doEquip");
