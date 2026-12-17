@@ -112,7 +112,10 @@ public class AutorunTest {
         assert hero.curAction.dst == 25;
         Dungeon.gold = 20;
         assert shop.target(hero, path) == null;
+        assert shop.pendingBag(hero, level);
+        assert !new AutorunController().step(hero, level, true, false);
         level.heaps.remove(bag.pos);
+        assert !shop.pendingBag(hero, level);
         assert shop.target(hero, path) == potion;
         assert AutorunShop.affordable(10, 60, 50);
         assert !AutorunShop.affordable(11, 60, 50);
@@ -628,6 +631,30 @@ public class AutorunTest {
         pack.items.remove(first);
     }
 
+    private static void testSalePolicy(Hero hero) {
+        com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger worn =
+                new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
+        com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger spare =
+                new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
+        worn.level(3);
+        hero.belongings.weapon = worn;
+        assert AutorunEquipment.weaker(hero, spare);
+        spare.level(4);
+        assert !AutorunEquipment.weaker(hero, spare);
+        assert !AutorunEquipment.weaker(hero, worn);
+        hero.belongings.weapon = null;
+        com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor armor =
+                new com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor();
+        com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor spareArmor =
+                new com.shatteredpixel.shatteredpixeldungeon.items.armor.ClothArmor();
+        armor.level(3);
+        hero.belongings.armor = armor;
+        assert AutorunEquipment.weaker(hero, spareArmor);
+        spareArmor.level(4);
+        assert !AutorunEquipment.weaker(hero, spareArmor);
+        hero.belongings.armor = null;
+    }
+
     private static void testEquipment(Hero hero) {
         com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger dagger =
                 new com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.Dagger();
@@ -710,6 +737,7 @@ public class AutorunTest {
         testRing(hero);
         testShop(level, hero);
         testEquipment(hero);
+        testSalePolicy(hero);
         testStrength(hero);
         testTrinketPolicy(level, hero);
         testGas(level, hero);

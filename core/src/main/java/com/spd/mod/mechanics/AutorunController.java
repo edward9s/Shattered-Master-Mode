@@ -205,6 +205,11 @@ final class AutorunController implements Callback {
             GLog.w("Autorun stopped: a floor key could not be collected.");
             return false;
         }
+        if (shop.pendingBag(hero, level)) {
+            if (leaveHazard(hero)) return true;
+            GLog.w("Autorun stopped: a shop bag must be purchased before descending.");
+            return false;
+        }
         ModAutoAttack ability = ability(hero);
         // Prefer an ordinary exit route; do not return to a previous
         // teleport origin if the exit can already be reached.
@@ -378,6 +383,11 @@ final class AutorunController implements Callback {
             if (offer != null) {
                 if (offer.pos != hero.pos) return move(hero, offer.pos);
                 if (shop.buy(hero, offer)) return true;
+            }
+            AutorunShop.Sale sale = shop.funding(hero, path);
+            if (sale != null) {
+                if (sale.stand != hero.pos) return move(hero, sale.stand);
+                if (shop.sell(hero, sale)) return true;
             }
         }
         for (int i = 0; i < path.doorCount; i++) {

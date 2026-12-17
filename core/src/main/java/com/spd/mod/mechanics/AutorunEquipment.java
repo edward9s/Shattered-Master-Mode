@@ -1,5 +1,6 @@
 package com.spd.mod.mechanics;
 
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.items.BrokenSeal;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
@@ -106,6 +107,37 @@ final class AutorunEquipment {
             }
         }
         return best;
+    }
+
+    /** Sell only an unambiguously inferior spare, using the same scores as equip. */
+    static boolean weaker(Hero hero, Item item) {
+        if (item == null || item.unique || item.cursed || item.quantity() != 1
+                || item.isEquipped(hero) || Dungeon.quickslot.contains(item)) return false;
+        int strength = hero.STR();
+        if (item instanceof MeleeWeapon) {
+            if (item instanceof MagesStaff || "CHAMPION".equals(hero.subClass.name())) return false;
+            for (Item held : hero.belongings)
+                if (held instanceof RingOfForce && held.isEquipped(hero)) return false;
+            KindOfWeapon current = hero.belongings.weapon();
+            if (!(current instanceof MeleeWeapon) || current.cursed) return false;
+            MeleeWeapon spare = (MeleeWeapon) item, worn = (MeleeWeapon) current;
+            return spare.enchantment == null && !worn.hasCurseEnchant()
+                    && spare.trueLevel() <= worn.trueLevel()
+                    && spare.STRReq(spare.trueLevel()) <= strength
+                    && worn.STRReq(worn.trueLevel()) <= strength
+                    && weaponScore(spare, strength) >= 0
+                    && weaponScore(spare, strength) < weaponScore(worn, strength);
+        }
+        if (item instanceof Armor && !(item instanceof ClassArmor)) {
+            Armor spare = (Armor) item, worn = hero.belongings.armor();
+            return worn != null && !worn.cursed && !worn.hasCurseGlyph()
+                    && spare.glyph == null && spare.checkSeal() == null
+                    && spare.trueLevel() <= worn.trueLevel()
+                    && spare.STRReq(spare.trueLevel()) <= strength
+                    && worn.STRReq(worn.trueLevel()) <= strength
+                    && armorScore(spare, spare.trueLevel()) < armorScore(worn, worn.trueLevel());
+        }
+        return false;
     }
 
     static int armorScore(Armor armor, int level) {
