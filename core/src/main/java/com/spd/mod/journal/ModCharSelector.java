@@ -133,7 +133,7 @@ public class ModCharSelector extends CellSelector.Listener implements Callback {
             format = "Detach %s";
         } else {
             resultBuff = Buff.affect(target, buffClass);
-            if (resultBuff == null) {
+            if (resultBuff == null || resultBuff.target != target) {
                 GLog.w("Unable to affect %s", buffClass.getSimpleName());
                 return;
             }

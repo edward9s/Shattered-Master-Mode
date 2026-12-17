@@ -128,6 +128,32 @@ public class AutorunTest {
         hero.pos = 24;
     }
 
+    private static void testAffect(Hero hero) throws Exception {
+        new com.watabou.noosa.Game(null, null);
+        Rat rat = new Rat();
+        assert !new ModAutorun().attachTo(null);
+        assert !new ModAutorun().attachTo(rat);
+        Buff.affect(rat, ModAutorun.class);
+        assert ModAutorun.find(rat) == null;
+
+        java.lang.reflect.Method apply = ModDebug.class.getDeclaredMethod(
+                "applyAffect", Char.class, Class.class, List.class);
+        apply.setAccessible(true);
+        try {
+            apply.invoke(null, rat, ModAutorun.class, Collections.singletonList("toggleRun"));
+            throw new AssertionError("Console accepted an unattached buff");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            assert e.getCause() instanceof IllegalStateException : e.getCause();
+            assert e.getCause().getMessage().contains("Buff could not be attached");
+        }
+        assert ModAutorun.find(rat) == null;
+        ModAutorun buff = (ModAutorun) apply.invoke(null, hero, ModAutorun.class,
+                Collections.singletonList("toggleRun"));
+        assert ModAutorun.find(hero) == buff && buff.runEnabled();
+        buff.detach();
+        assert ModAutorun.find(hero) == null;
+    }
+
     public static void main(String[] args) throws Exception {
         com.watabou.noosa.Game.version = "4.0.3";
         ModAutorun buff = new ModAutorun();
@@ -160,6 +186,9 @@ public class AutorunTest {
         Arrays.fill(level.visited, true);
         Arrays.fill(level.heroFOV, true);
         for (int i = 22; i <= 26; i++) level.passable[i] = true;
+        Gdx.app = (Application) Proxy.newProxyInstance(Application.class.getClassLoader(),
+                new Class<?>[]{Application.class}, (proxy, method, params) -> null);
+        testAffect(hero);
         testRoute(level, hero);
         assert !new AutorunController().step(hero, level, false);
         assert new AutorunController().step(hero, level, true);
@@ -294,8 +323,6 @@ public class AutorunTest {
         Dungeon.quickslot.clearSlot(0);
         assert AutorunInventory.makeRoom(hero, level, new Item());
         assert Dungeon.droppedItems.get(3).get(0) == spare && !pack.items.contains(spare);
-        Gdx.app = (Application) Proxy.newProxyInstance(Application.class.getClassLoader(),
-                new Class<?>[]{Application.class}, (proxy, method, params) -> null);
         ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
         for (int i = 0; i < 2; i++) {
             pack.items.set(i, new Item() { @Override public String name() { return "Test"; } });

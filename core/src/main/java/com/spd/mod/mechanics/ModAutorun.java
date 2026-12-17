@@ -42,7 +42,7 @@ public class ModAutorun extends Buff {
     public String name() { return "Autorun"; }
     @Override public String toString() { return name(); }
     @Override public String desc() {
-        return "Run fights, explores, tramples grass and uses keys first. "
+        return "Hero only. Run fights, explores, tramples grass and uses keys first. "
                 + "Chests can open for free once their keys run out. "
                 + "Clear descends after exploration or ascends with the Amulet. "
                 + "Enable Assassinate for automatic strikes and flashes. "
