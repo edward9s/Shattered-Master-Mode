@@ -27,7 +27,10 @@ import java.util.Set;
 
 /** One decision per native input opportunity. A new scene or Run resets all deferrals. */
 final class AutorunController implements Callback {
+    enum Result { ACTED, IDLE, STOP }
+
     private AutorunPath path;
+    private boolean idle;
     private final HashSet<Item> skipped = new HashSet<>();
     private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
@@ -59,7 +62,14 @@ final class AutorunController implements Callback {
 
     @Override public void call() { animating = false; }
 
+    Result tick(Hero hero, Level level, boolean clear, boolean combo) {
+        if (step(hero, level, clear, combo)) return Result.ACTED;
+        return idle ? Result.IDLE : Result.STOP;
+    }
+
+    // True means an action was started (or its animation is still pending).
     boolean step(Hero hero, Level level, boolean clear, boolean combo) {
+        idle = false;
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -224,6 +234,7 @@ final class AutorunController implements Callback {
             if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
             if (clear) GLog.w(level.locked ? "Autorun stopped: floor remains locked."
                     : "Autorun stopped: no usable route to the up stairs.");
+            else if (!path.hazard(hero.pos)) idle = true;
             return false;
         }
         if (pendingKey(level)) {

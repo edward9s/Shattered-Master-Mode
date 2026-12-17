@@ -88,6 +88,7 @@ public class ModAutorun extends Buff {
         return "Hero only. Run fights, explores, tramples grass and uses keys first. "
                 + "Chests can open for free once their keys run out. "
                 + "Clear descends after exploration or ascends with the Amulet. "
+                + "With Clear off, Run stays enabled and waits when there is nothing to do. "
                 + "Combo enables automatic Assassinate strikes. Enabled Assassinate can still flash to unreachable loot. "
                 + "Overflow goes to Last Stand, then ModAnkh, "
                 + "or to the next floor if neither is held. Use the side button to toggle Run.";
@@ -245,6 +246,7 @@ public class ModAutorun extends Buff {
         private final ColorBlock[] play = new ColorBlock[5];
         private final ColorBlock[] pause = new ColorBlock[2];
         private volatile AutorunController controller;
+        private long idleUntil;
         private int shownColor = -1;
 
         RunTag() {
@@ -301,8 +303,17 @@ public class ModAutorun extends Buff {
                 GLog.w("Autorun stopped: cannot verify map input.");
                 return;
             }
-            if (controller == null) controller = new AutorunController();
-            if (!controller.step(hero, Dungeon.level, clear, combo)) toggleRun();
+            if (controller == null) {
+                controller = new AutorunController();
+                idleUntil = 0;
+            }
+            long now = System.nanoTime();
+            // No turn is consumed while idle. Recheck periodically so new
+            // loot, manual movement or enemies can resume Run without a toggle.
+            if (!clear && idleUntil != 0 && now - idleUntil < 0 && !hasAttack()) return;
+            AutorunController.Result result = controller.tick(hero, Dungeon.level, clear, combo);
+            idleUntil = result == AutorunController.Result.IDLE ? now + 500_000_000L : 0;
+            if (result == AutorunController.Result.STOP) toggleRun();
         }
 
         @Override public void destroy() {
