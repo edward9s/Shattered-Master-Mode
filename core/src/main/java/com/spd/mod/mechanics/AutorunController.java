@@ -176,7 +176,7 @@ final class AutorunController implements Callback {
         if (!returning && !level.locked && !path.inBlob(hero.pos) && path.safe(hero.pos)
                 && trinket.manage(hero, level)) return true;
 
-        if (continuing && clear == routeClear && returning == routeReturning && level.locked == routeLocked
+        if (continuing && path.hasRoute() && clear == routeClear && returning == routeReturning && level.locked == routeLocked
                 && unchangedLoot(hero, level)) {
             int step = path.resume(hero.pos);
             if (step >= 0) return walk(hero, step);
@@ -602,16 +602,16 @@ final class AutorunController implements Callback {
         int distance = Integer.MAX_VALUE;
         for (Mob mob : level.mobs) {
             boolean mimic = mimic(mob);
-            Integer deferredCell = deferredEnemies.get(mob);
-            if (deferredCell != null) {
-                if (deferredCell == mob.pos && !hero.canAttack(mob)) continue;
-                deferredEnemies.remove(mob);
-            }
             if ((mob.alignment != Char.Alignment.ENEMY
                     && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
                     || mob instanceof NPC || !mob.isAlive()
                     || !level.heroFOV[mob.pos] || mob.invisible > 0 || (!mimic && mob.state == mob.SLEEPING)
                     || hero.isCharmedBy(mob) || cannotFight(hero, mob)) continue;
+            Integer deferredCell = deferredEnemies.get(mob);
+            if (deferredCell != null) {
+                if (deferredCell == mob.pos && !hero.canAttack(mob)) continue;
+                deferredEnemies.remove(mob);
+            }
             int d = level.distance(hero.pos, mob.pos);
             if (d < distance || (d == distance && mob == opponent)) {
                 nearest = mob;

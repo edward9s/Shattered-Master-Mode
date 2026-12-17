@@ -37,7 +37,7 @@ final class AutorunPath {
     int doorCount;
     final boolean[] surveyed;
     private final boolean[] blocked;
-    private final int[] blockedTerrain, blockedAt;
+    private final int[] blockedTerrain, blockedAt, blockedFlags;
     private final boolean[] blockedOccupied;
     private boolean wasRooted;
     private int progress, lastPosition = -1;
@@ -82,6 +82,7 @@ final class AutorunPath {
         blocked = new boolean[n];
         blockedTerrain = new int[n];
         blockedAt = new int[n];
+        blockedFlags = new int[n];
         blockedOccupied = new boolean[n];
         occupied = new boolean[n];
         danger = new boolean[n];
@@ -137,7 +138,7 @@ final class AutorunPath {
         lastPosition = hero.pos;
         for (int cell = 0; cell < blocked.length; cell++) {
             if (blocked[cell] && (blockedTerrain[cell] != level.map[cell]
-                    || blockedOccupied[cell] != occupied[cell]
+                    || blockedOccupied[cell] != occupied[cell] || blockedFlags[cell] != cellFlags(cell)
                     || wasRooted != hero.rooted || progress - blockedAt[cell] >= 8)) {
                 blocked[cell] = false;
                 discardRoute();
@@ -151,10 +152,18 @@ final class AutorunPath {
         blockedTerrain[cell] = level.map[cell];
         blockedOccupied[cell] = occupied[cell];
         blockedAt[cell] = progress;
+        blockedFlags[cell] = cellFlags(cell);
         discardRoute();
     }
 
     boolean blocked(int cell) { return blocked[cell]; }
+
+    private int cellFlags(int cell) {
+        return (level.passable[cell] ? 1 : 0) | (level.avoid[cell] ? 2 : 0)
+                | (level.pit[cell] ? 4 : 0) | (level.solid[cell] ? 8 : 0)
+                | (hazard(cell) ? 16 : 0) | (danger[cell] ? 32 : 0)
+                | (level.plants.get(cell, null) != null ? 64 : 0);
+    }
 
     private static boolean protectedBlob(Blob blob) {
         return blob instanceof ToxicGas || blob instanceof CorrosiveGas || blob instanceof ParalyticGas
@@ -373,6 +382,7 @@ final class AutorunPath {
     }
 
     int resume(int start) {
+        if (remaining == 0) return -1;
         int p = cells[remaining-1];
         if (level.distance(start, p) != 1 || blocked[p] || !safe(p)
                 || !Arrays.equals(terrainSnapshot, level.map)

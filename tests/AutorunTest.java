@@ -242,6 +242,26 @@ public class AutorunTest {
         level.map[25] = old;
     }
 
+    private static void testFireCrossing(Level level, Hero hero) {
+        com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Fire fire =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Fire();
+        fire.cur = new int[level.length()];
+        fire.cur[25] = 4;
+        fire.volume = 4;
+        level.blobs.put(fire.getClass(), fire);
+        hero.pos = 24;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.scan(hero.pos);
+        assert !path.reached(26);
+        path.allowBlobs(true);
+        path.scan(hero.pos);
+        assert path.reached(26);
+        assert path.protect(hero, 25) && hero.isImmune(fire.getClass());
+        Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
+        level.blobs.remove(fire.getClass());
+    }
+
     private static void testUnreachableEnemy(Level level, Hero hero) {
         hero.pos = 22;
         level.pit[23] = true;
@@ -751,6 +771,7 @@ public class AutorunTest {
         testAffect(hero);
         testAvoidance(level, hero);
         testTemporaryBlock(level, hero);
+        testFireCrossing(level, hero);
         testUnreachableEnemy(level, hero);
         testMimic(level, hero);
         testTrapRoute(level, hero);
