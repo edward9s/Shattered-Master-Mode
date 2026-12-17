@@ -108,24 +108,39 @@ final class AutorunTrinket {
 
     boolean manage(Hero hero, Level level) {
         if (API == null || disabled || hero.belongings.lostInventory()) return false;
-        Item catalyst = null, trinket = null;
-        for (Item item : hero.belongings) {
+        ArrayList<AutorunInventory.Entry> items = AutorunInventory.items(hero);
+        AutorunInventory.Entry catalyst = null, trinket = null;
+        for (AutorunInventory.Entry entry : items) {
+            Item item = entry.item;
             if (item.quantity() != 1) continue;
-            if (API.catalyst.isInstance(item)) catalyst = item;
-            else if (API.trinket.isInstance(item)) trinket = item;
+            if (catalyst == null && API.catalyst.isInstance(item)) catalyst = entry;
+            else if (trinket == null && API.trinket.isInstance(item)) trinket = entry;
         }
         if (catalyst == null && trinket == null) return false;
-        Item input = catalyst != null ? catalyst : trinket;
-        if (!hero.belongings.backpack.contains(input)) return false;
+        AutorunInventory.Entry input = catalyst != null ? catalyst : trinket;
         Plan plan;
         try {
-            plan = API.plan(hero, level, input);
+            plan = API.plan(hero, level, input, items);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             disabled = true;
             GLog.w("Autorun: trinket planning failed; feature disabled: " + e);
             return false;
         }
-        if (plan == null) return false;
+        if (plan == null) {
+            // A stored trinket has no passive effect until carried. Retrieve it
+            // when a real backpack slot is available, even without alchemy energy.
+            if (trinket != null && trinket.origin != null
+                    && hero.belongings.backpack.canHold(trinket.item)) {
+                Item item = trinket.take(1);
+                if (!item.collect()) {
+                    trinket.origin.storeExtracted(item);
+                    return false;
+                }
+                hero.spendAndNext(Actor.TICK);
+                return true;
+            }
+            return false;
+        }
         // The plan is validated before consuming anything. A failure after commit
         // starts must be explicit, rather than retrying a potentially spent recipe.
         try {
@@ -197,11 +212,11 @@ final class AutorunTrinket {
     // Fuel is optional even when the host supports trinkets. Resolve energyVal
     // and Seed at runtime so older hosts keep their existing-energy alchemy.
     private static final class Fuel {
-        final Item item;
+        final AutorunInventory.Entry entry;
         final int quantity, energy;
 
-        Fuel(Item item, int quantity, int energy) {
-            this.item = item;
+        Fuel(AutorunInventory.Entry entry, int quantity, int energy) {
+            this.entry = entry;
             this.quantity = quantity;
             this.energy = energy;
         }
@@ -231,7 +246,7 @@ final class AutorunTrinket {
 
         private boolean eligible(Hero hero, Item item) {
             if (item.quantity() <= 0 || item.unique || item.isEquipped(hero)
-                    || Dungeon.quickslot.contains(item) || !hero.belongings.backpack.contains(item)
+                    || Dungeon.quickslot.contains(item)
                     || AutorunConsumables.isStrength(item)) return false;
             // Preserve quest seeds and important permanent/survival potions,
             // including subclasses supplied by the host.
@@ -249,16 +264,18 @@ final class AutorunTrinket {
             return seed.isInstance(item) || item instanceof Potion;
         }
 
-        ArrayList<Fuel> plan(Hero hero, int missing) throws ReflectiveOperationException {
-            ArrayList<Item> supplies = new ArrayList<>();
-            for (Item item : hero.belongings) {
-                if (eligible(hero, item) && value(item) > 0) supplies.add(item);
+        ArrayList<Fuel> plan(Hero hero, int missing, List<AutorunInventory.Entry> items)
+                throws ReflectiveOperationException {
+            ArrayList<AutorunInventory.Entry> supplies = new ArrayList<>();
+            for (AutorunInventory.Entry entry : items) {
+                if (eligible(hero, entry.item) && value(entry.item) > 0) supplies.add(entry);
             }
-            supplies.sort(Comparator.comparing((Item item) -> !seed.isInstance(item))
-                    .thenComparing(Comparator.comparingInt(Item::quantity).reversed()));
+            supplies.sort(Comparator.comparing((AutorunInventory.Entry entry) -> !seed.isInstance(entry.item))
+                    .thenComparing(Comparator.comparingInt((AutorunInventory.Entry entry) -> entry.item.quantity()).reversed()));
             ArrayList<Fuel> result = new ArrayList<>();
-            for (Item item : supplies) {
+            for (AutorunInventory.Entry entry : supplies) {
                 if (missing <= 0) break;
+                Item item = entry.item;
                 Item copy = item.duplicate();
                 if (copy == null || copy == item || copy.getClass() != item.getClass()
                         || copy.quantity() != item.quantity() || value(copy) != value(item))
@@ -269,7 +286,7 @@ final class AutorunTrinket {
                     energy = value(copy.quantity(++count));
                 }
                 if (energy <= 0) continue;
-                result.add(new Fuel(item, count, energy));
+                result.add(new Fuel(entry, count, energy));
                 missing -= energy;
             }
             // Never spend a partial budget on a recipe that cannot finish.
@@ -279,23 +296,19 @@ final class AutorunTrinket {
         int consume(Hero hero, List<Fuel> fuels) throws ReflectiveOperationException {
             // Validate all portions before the first inventory mutation.
             for (Fuel fuel : fuels) {
-                if (!eligible(hero, fuel.item) || fuel.item.quantity() < fuel.quantity)
+                Item item = fuel.entry.item;
+                if (!fuel.entry.present() || !eligible(hero, item) || item.quantity() < fuel.quantity)
                     throw new IllegalStateException("Alchemy fuel disappeared");
-                Item copy = fuel.item.duplicate();
-                if (copy == null || copy == fuel.item || copy.getClass() != fuel.item.getClass()
+                Item copy = item.duplicate();
+                if (copy == null || copy == item || copy.getClass() != item.getClass()
                         || value(copy.quantity(fuel.quantity)) != fuel.energy)
                     throw new IllegalStateException("Alchemy fuel value changed");
             }
             int total = 0;
             ArrayList<Item> consumed = new ArrayList<>();
             for (Fuel fuel : fuels) {
-                Item item = fuel.item;
-                int before = item.quantity();
-                Item portion = fuel.quantity == before
-                        ? item.detachAll(hero.belongings.backpack) : item.split(fuel.quantity);
-                if (portion == null || portion.quantity() != fuel.quantity || value(portion) != fuel.energy
-                        || (fuel.quantity == before ? hero.belongings.backpack.contains(item)
-                            : item.quantity() != before - fuel.quantity))
+                Item portion = fuel.entry.take(fuel.quantity);
+                if (value(portion) != fuel.energy)
                     throw new IllegalStateException("Consumed fuel differs from plan");
                 consumed.add(portion);
                 total = Math.addExact(total, fuel.energy);
@@ -310,12 +323,13 @@ final class AutorunTrinket {
     }
 
     private static final class Plan {
-        final Item input, output, kit;
+        final AutorunInventory.Entry input;
+        final Item output, kit;
         final int cost, energy, portable;
         final boolean create;
         final List<Fuel> fuels;
 
-        Plan(Item input, Item output, Item kit, int cost, int energy, int portable,
+        Plan(AutorunInventory.Entry input, Item output, Item kit, int cost, int energy, int portable,
                 boolean create, List<Fuel> fuels) {
             this.input = input;
             this.output = output;
@@ -379,7 +393,9 @@ final class AutorunTrinket {
             return choose(list);
         }
 
-        Plan plan(Hero hero, Level level, Item input) throws ReflectiveOperationException {
+        Plan plan(Hero hero, Level level, AutorunInventory.Entry entry,
+                List<AutorunInventory.Entry> items) throws ReflectiveOperationException {
+            Item input = entry.item;
             boolean creating = catalyst.isInstance(input);
             Recipe recipe = creating ? create : upgrade;
             if (!recipe.accepts(input)) return null;
@@ -397,7 +413,7 @@ final class AutorunTrinket {
             int missing = (int) Math.max(0L, (long) cost - global - portable);
             List<Fuel> fuels = new ArrayList<>();
             if (missing > 0) {
-                if (fuel == null || (fuels = fuel.plan(hero, missing)) == null) return null;
+                if (fuel == null || (fuels = fuel.plan(hero, missing, items)) == null) return null;
             }
             Item output;
             if (creating) {
@@ -416,23 +432,21 @@ final class AutorunTrinket {
                     throw new IllegalStateException("Native upgrade returned an invalid result");
             }
             if (output.quantity() != 1) throw new IllegalStateException("Invalid trinket quantity");
-            return new Plan(input, output, kit, cost, global, portable, creating, fuels);
+            return new Plan(entry, output, kit, cost, global, portable, creating, fuels);
         }
 
         void commit(Hero hero, Level level, Plan plan) throws ReflectiveOperationException {
             if (energy.getInt(null) != plan.energy) throw new IllegalStateException("Energy changed during recipe");
             if (plan.kit != null && (Integer) toolkit.available.invoke(plan.kit) != plan.portable)
                 throw new IllegalStateException("Toolkit energy changed during recipe");
-            if (!hero.belongings.backpack.contains(plan.input))
+            if (!plan.input.present() || plan.input.item.quantity() != 1)
                 throw new IllegalStateException("Recipe input disappeared");
             int budget = plan.energy;
             if (!plan.fuels.isEmpty()) {
                 budget = Math.addExact(budget, fuel.consume(hero, plan.fuels));
                 energy.setInt(null, budget);
             }
-            plan.input.detachAll(hero.belongings.backpack);
-            if (hero.belongings.backpack.contains(plan.input))
-                throw new IllegalStateException("Recipe input was not detached");
+            plan.input.take(1);
             int globalCost = plan.cost;
             if (plan.kit != null) globalCost = (Integer) toolkit.consume.invoke(plan.kit, plan.cost);
             if (globalCost != Math.max(0, plan.cost - plan.portable) || globalCost > budget)
@@ -440,10 +454,15 @@ final class AutorunTrinket {
             energy.setInt(null, budget - globalCost);
             countUses.invoke(null, crystal, globalCost);
             if (plan.create) {
-                countUse.invoke(null, plan.input.getClass());
+                countUse.invoke(null, plan.input.item.getClass());
                 plan.output.identify();
             }
-            if (!plan.output.collect()) level.drop(plan.output, hero.pos);
+            if (!plan.output.collect()) {
+                ModLootStorage storage = plan.input.origin != null ? plan.input.origin
+                        : AutorunInventory.preferredStorage(hero);
+                if (storage != null) storage.storeExtracted(plan.output);
+                else level.drop(plan.output, hero.pos);
+            }
             crafted.setInt(null, crafted.getInt(null) + 1);
             badges.invoke(null);
             Item.updateQuickslot();

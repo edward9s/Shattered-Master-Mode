@@ -222,6 +222,35 @@ public class ModLootStorage implements Bundlable {
         ModItemOrder.sort(stored);
     }
 
+    /** Remove exactly the requested portion for an automatic action, without lending
+     * the stack to the backpack or touching a manual-use reclaim session. */
+    Item extract(Item item, int quantity) {
+        if (!stored.contains(item) || quantity <= 0 || quantity > item.quantity())
+            throw new IllegalStateException("Stored item or quantity changed");
+        Item result;
+        if (quantity == item.quantity()) {
+            stored.remove(item);
+            result = item;
+        } else {
+            result = item.split(quantity);
+            if (result == null || result.quantity() != quantity)
+                throw new IllegalStateException("Stored item split failed");
+        }
+        changed();
+        Item.updateQuickslot();
+        return result;
+    }
+
+    /** Return an already detached item, or retain an automatic recipe output. */
+    void storeExtracted(Item item) {
+        if (!canStore(item) || item.quantity() <= 0 || stored.contains(item))
+            throw new IllegalStateException("Invalid detached storage item");
+        absorb(item);
+        sortStored();
+        changed();
+        Item.updateQuickslot();
+    }
+
     /** Takes the selected stored item (including its full stack, when stackable) out of Loot storage. */
     public boolean takeItem(Hero hero, Item item) {
         if (hero == null || item == null || !stored.contains(item)) {

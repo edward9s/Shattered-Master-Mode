@@ -21,17 +21,27 @@ final class AutorunConsumables {
 
     boolean drinkStrength(Hero hero) {
         if (strengthFailed || hero.belongings.lostInventory()) return false;
-        for (Item item : hero.belongings) {
-            if (!isStrength(item) || item.quantity() <= 0
-                    || !hero.belongings.backpack.contains(item)) continue;
+        for (AutorunInventory.Entry entry : AutorunInventory.items(hero)) {
+            Item item = entry.item;
+            if (!isStrength(item) || item.quantity() <= 0) continue;
             if (!item.actions(hero).contains(Potion.AC_DRINK)) {
                 strengthFailed = true;
                 GLog.w("Autorun: native strength potion drink action unavailable.");
                 return false;
             }
+            if (entry.origin != null) {
+                // The native drink action requires a real backpack item. Lend just
+                // one bottle, even if the backpack is full; no merge or reclaim cap.
+                item = entry.take(1);
+                hero.belongings.backpack.items.add(item);
+            }
             int before = item.quantity();
             item.execute(hero, Potion.AC_DRINK);
             if (hero.belongings.backpack.contains(item) && item.quantity() >= before) {
+                if (entry.origin != null) {
+                    item.detachAll(hero.belongings.backpack);
+                    entry.origin.storeExtracted(item);
+                }
                 strengthFailed = true;
                 GLog.w("Autorun: strength potion was not consumed; automatic drinking disabled until Run resets.");
             }

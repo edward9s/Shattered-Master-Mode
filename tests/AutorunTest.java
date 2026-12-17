@@ -290,6 +290,18 @@ public class AutorunTest {
         AutorunConsumables consumables = new AutorunConsumables();
         assert consumables.drinkStrength(hero) && drinks[0] == 1;
         assert !consumables.drinkStrength(hero);
+        ModLastStand stand = new ModLastStand();
+        assert stand.attachTo(hero);
+        stand.storage().getStored().add(strength);
+        assert consumables.drinkStrength(hero) && drinks[0] == 2;
+        assert stand.storage().size() == 0;
+        ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
+        hero.belongings.backpack.items.add(ankh);
+        ankh.storage().getStored().add(strength);
+        assert consumables.drinkStrength(hero) && drinks[0] == 3;
+        assert ankh.storage().size() == 0;
+        hero.belongings.backpack.items.remove(ankh);
+        stand.detach();
     }
 
     private static void testTrinketPolicy(Level level, Hero hero) throws Exception {
@@ -347,6 +359,27 @@ public class AutorunTest {
         assert !pack.contains(potion) && pack.contains(strength) && pack.contains(healing);
         assert !operation.manage(hero, level);
         assert com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted == oldCrafted + 2;
+        pack.items.clear();
+
+        // A stored catalyst may use fuel from both independent storage owners.
+        ModLastStand stand = new ModLastStand();
+        assert stand.attachTo(hero);
+        ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
+        pack.items.add(ankh);
+        stand.storage().getStored().add(catalyst);
+        Item storedSeed = new com.shatteredpixel.shatteredpixeldungeon.plants.Firebloom.Seed().quantity(2);
+        stand.storage().getStored().add(storedSeed);
+        Item storedPotion = new FuelPotion().quantity(2);
+        ankh.storage().getStored().add(storedPotion);
+        Dungeon.energy = 0;
+        assert operation.manage(hero, level);
+        assert !stand.storage().getStored().contains(catalyst);
+        assert !stand.storage().getStored().contains(storedSeed);
+        assert storedPotion.quantity() == 1 && pack.contains(higher) && Dungeon.energy == 4;
+        assert operation.manage(hero, level);
+        assert hero.belongings.getItem(higher.getClass()).level() == 1;
+        assert ankh.storage().size() == 0 && Dungeon.energy == 4;
+        stand.detach();
         pack.items.clear();
         Dungeon.energy = oldEnergy;
         com.shatteredpixel.shatteredpixeldungeon.Statistics.itemsCrafted = oldCrafted;

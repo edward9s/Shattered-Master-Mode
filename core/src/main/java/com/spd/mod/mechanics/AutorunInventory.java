@@ -11,8 +11,86 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.levels.features.LevelTransition;
 import com.spd.mod.items.ModAnkh;
 
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+
 final class AutorunInventory {
     private AutorunInventory() {}
+
+    /** A snapshot entry remembers the actual owner, not just the item type. */
+    static final class Entry {
+        final Item item;
+        final Bag bag;
+        final ModLootStorage storage, origin;
+
+        Entry(Item item, Bag bag, ModLootStorage storage, ModLootStorage origin) {
+            this.item = item;
+            this.bag = bag;
+            this.storage = storage;
+            this.origin = origin;
+        }
+
+        boolean present() {
+            return storage != null ? storage.getStored().contains(item) : bag.items.contains(item);
+        }
+
+        Item take(int quantity) {
+            int before = item.quantity();
+            if (!present() || quantity <= 0 || quantity > before)
+                throw new IllegalStateException("Automatic item source changed");
+            Item result = storage != null ? storage.extract(item, quantity)
+                    : quantity == before ? item.detachAll(bag) : item.split(quantity);
+            if (result == null || result.quantity() != quantity
+                    || (quantity == before ? present() : item.quantity() != before - quantity))
+                throw new IllegalStateException("Automatic item extraction failed");
+            return result;
+        }
+    }
+
+    static ArrayList<Entry> items(Hero hero) {
+        ArrayList<Entry> result = new ArrayList<>();
+        IdentityHashMap<Item, Boolean> seen = new IdentityHashMap<>();
+        IdentityHashMap<ModLootStorage, Boolean> stores = new IdentityHashMap<>();
+        ArrayList<ModAnkh> ankhs = new ArrayList<>();
+        // Backpack items first, then Last Stand, then each carried Ankh.
+        scanBag(hero.belongings.backpack, null, result, seen, ankhs);
+        ModLastStand stand = ModLastStand.find(hero);
+        if (stand != null) scanStorage(stand.storage(), result, seen, stores, ankhs);
+        for (int i = 0; i < ankhs.size(); i++)
+            scanStorage(ankhs.get(i).storage(), result, seen, stores, ankhs);
+        return result;
+    }
+
+    private static void scanBag(Bag bag, ModLootStorage origin, ArrayList<Entry> result,
+            IdentityHashMap<Item, Boolean> seen, ArrayList<ModAnkh> ankhs) {
+        for (Item item : bag.items)
+            scanItem(item, bag, null, origin, result, seen, ankhs);
+    }
+
+    private static void scanStorage(ModLootStorage storage, ArrayList<Entry> result,
+            IdentityHashMap<Item, Boolean> seen, IdentityHashMap<ModLootStorage, Boolean> stores,
+            ArrayList<ModAnkh> ankhs) {
+        if (stores.put(storage, true) != null) return;
+        for (Item item : storage.getStored())
+            scanItem(item, null, storage, storage, result, seen, ankhs);
+    }
+
+    private static void scanItem(Item item, Bag bag, ModLootStorage storage, ModLootStorage origin,
+            ArrayList<Entry> result, IdentityHashMap<Item, Boolean> seen, ArrayList<ModAnkh> ankhs) {
+        if (seen.put(item, true) != null) return;
+        if (item instanceof Bag) scanBag((Bag) item, origin, result, seen, ankhs);
+        else {
+            result.add(new Entry(item, bag, storage, origin));
+            if (item instanceof ModAnkh) ankhs.add((ModAnkh) item);
+        }
+    }
+
+    static ModLootStorage preferredStorage(Hero hero) {
+        ModLastStand stand = ModLastStand.find(hero);
+        if (stand != null) return stand.storage();
+        ModAnkh ankh = hero.belongings.getItem(ModAnkh.class);
+        return ankh == null ? null : ankh.storage();
+    }
 
     static boolean ordinaryExit(Level level, int cell) {
         if (cell <= 0 || cell >= level.length() || level.locked) return false;
@@ -26,9 +104,7 @@ final class AutorunInventory {
     static boolean makeRoom(Hero hero, Level level, Item incoming) {
         Bag pack = hero.belongings.backpack;
         if (pack.items.size() < pack.capacity() || pack.canHold(incoming)) return false;
-        ModLastStand stand = ModLastStand.find(hero);
-        ModAnkh ankh = hero.belongings.getItem(ModAnkh.class);
-        ModLootStorage storage = stand != null ? stand.storage() : ankh != null ? ankh.storage() : null;
+        ModLootStorage storage = preferredStorage(hero);
         if (storage == null && (Dungeon.branch != 0 || !ordinaryExit(level, level.exit()))) return false;
 
         // Only a top-level item actually frees a backpack slot.
