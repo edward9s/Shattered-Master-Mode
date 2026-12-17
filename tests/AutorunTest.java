@@ -89,6 +89,38 @@ public class AutorunTest {
         level.passable[24] = true;
     }
 
+    private static void testShop(Level level, Hero hero) {
+        int gold = Dungeon.gold;
+        hero.pos = 24;
+        Heap bag = new Heap();
+        bag.pos = 26;
+        bag.type = Heap.Type.FOR_SALE;
+        bag.items.add(new Bag() { @Override public int value() { return 10; } });
+        Heap potion = new Heap();
+        potion.pos = 23;
+        potion.type = Heap.Type.FOR_SALE;
+        potion.items.add(new Potion() { @Override public int value() { return 2; } });
+        level.heaps.put(bag.pos, bag);
+        level.heaps.put(potion.pos, potion);
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        path.scan(hero.pos);
+        AutorunShop shop = new AutorunShop();
+        Dungeon.gold = 100;
+        assert shop.target(hero, path) == bag;
+        assert new AutorunController().step(hero, level, false, false);
+        assert hero.curAction.dst == 25;
+        Dungeon.gold = 20;
+        assert shop.target(hero, path) == null;
+        level.heaps.remove(bag.pos);
+        assert shop.target(hero, path) == potion;
+        assert AutorunShop.affordable(10, 60, 50);
+        assert !AutorunShop.affordable(11, 60, 50);
+        assert !AutorunShop.consumable(new Item());
+        level.heaps.remove(potion.pos);
+        Dungeon.gold = gold;
+    }
+
     private static void testRoute(Level level, Hero hero) {
         Heap loot = new Heap();
         loot.pos = 26;
@@ -676,6 +708,7 @@ public class AutorunTest {
         assert AutorunRanged.aimCell(-1, 24) == 24;
         assert AutorunRanged.wand(new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfFireblast());
         testRing(hero);
+        testShop(level, hero);
         testEquipment(hero);
         testStrength(hero);
         testTrinketPolicy(level, hero);

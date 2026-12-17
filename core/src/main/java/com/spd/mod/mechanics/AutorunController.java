@@ -32,6 +32,7 @@ final class AutorunController implements Callback {
     private final AutorunConsumables consumables = new AutorunConsumables();
     private final AutorunTrinket trinket = new AutorunTrinket();
     private final AutorunRanged ranged = new AutorunRanged();
+    private final AutorunShop shop = new AutorunShop();
     private boolean[] deferred;
     private int attempted = -1;
     private int returnCell = -1;
@@ -372,6 +373,13 @@ final class AutorunController implements Callback {
             if (path.frontier(p) && (frontier == -1 || p == destination)) frontier = p;
         }
         if (loot != -1) return loot == hero.pos ? collect(hero, level, here) : move(hero, loot);
+        if (!returning) {
+            Heap offer = shop.target(hero, path);
+            if (offer != null) {
+                if (offer.pos != hero.pos) return move(hero, offer.pos);
+                if (shop.buy(hero, offer)) return true;
+            }
+        }
         for (int i = 0; i < path.doorCount; i++) {
             int door = path.door(i);
             if (deferred[door]) continue;
