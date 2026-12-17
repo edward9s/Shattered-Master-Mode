@@ -29,6 +29,7 @@ final class AutorunController implements Callback {
     private boolean retried;
     private final AutorunKeys keys = new AutorunKeys();
     private final AutorunEquipment equipment = new AutorunEquipment();
+    private final AutorunConsumables consumables = new AutorunConsumables();
     private final AutorunTrinket trinket = new AutorunTrinket();
     private boolean[] deferred;
     private int attempted = -1;
@@ -118,7 +119,7 @@ final class AutorunController implements Callback {
 
         path.surveyed[hero.pos] = true;
         if (!path.gassed(hero.pos) && path.safe(hero.pos)
-                && AutorunConsumables.drinkStrength(hero)) return true;
+                && consumables.drinkStrength(hero)) return true;
         if (equipment.manage(hero)) return true;
         keys.reset();
         if (attempted >= 0) {

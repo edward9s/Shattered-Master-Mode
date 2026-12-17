@@ -5,7 +5,6 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
 import com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion;
-import com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfStrength;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
@@ -233,7 +232,7 @@ final class AutorunTrinket {
         private boolean eligible(Hero hero, Item item) {
             if (item.quantity() <= 0 || item.unique || item.isEquipped(hero)
                     || Dungeon.quickslot.contains(item) || !hero.belongings.backpack.contains(item)
-                    || item instanceof PotionOfStrength) return false;
+                    || AutorunConsumables.isStrength(item)) return false;
             // Preserve quest seeds and important permanent/survival potions,
             // including subclasses supplied by the host.
             for (Class<?> cl = item.getClass(); cl != null; cl = cl.getSuperclass()) {

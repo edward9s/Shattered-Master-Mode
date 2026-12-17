@@ -287,8 +287,9 @@ public class AutorunTest {
             }
         };
         hero.belongings.backpack.items.add(strength);
-        assert AutorunConsumables.drinkStrength(hero) && drinks[0] == 1;
-        assert !AutorunConsumables.drinkStrength(hero);
+        AutorunConsumables consumables = new AutorunConsumables();
+        assert consumables.drinkStrength(hero) && drinks[0] == 1;
+        assert !consumables.drinkStrength(hero);
     }
 
     private static void testTrinketPolicy(Level level, Hero hero) throws Exception {
