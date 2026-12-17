@@ -81,6 +81,7 @@ def configure(public_module) -> None:
     instant_kill = full_prefix + "mechanics/ModInstantKill;"
     force_hit = full_prefix + "mechanics/ModForceHit;"
     assassinate = full_prefix + "mechanics/ModAssassinate;"
+    autorun = full_prefix + "mechanics/ModAutorun;"
     enemy_surge = full_prefix + "mechanics/ModEnemySurge;"
 
     def detect_target_game_prefix(target_index):
@@ -91,6 +92,7 @@ def configure(public_module) -> None:
         public_module._ankh_instant_kill_enabled = False
         public_module._ankh_force_hit_enabled = False
         public_module._ankh_assassinate_enabled = False
+        public_module._ankh_autorun_enabled = False
         public_module._ankh_enemy_surge_enabled = False
         public_module._pending_parry_feedback_overlays = {}
         public_module._pending_parry_feedback_rewrite_count = 0
@@ -260,6 +262,7 @@ def configure(public_module) -> None:
             ("instant", instant_kill, ("char.incomingAttackHook",), "Instant Kill"),
             ("force", force_hit, ("char.hitHook",), "Force Hit"),
             ("assassinate", assassinate, (), "Assassinate"),
+            ("autorun", autorun, (), "Autorun"),
             ("enemy_surge", enemy_surge, (), "Enemy Surge"),
         )
         optional_closures = {}
@@ -365,6 +368,7 @@ def configure(public_module) -> None:
         public_module._ankh_instant_kill_enabled = "instant" in optional_closures
         public_module._ankh_force_hit_enabled = "force" in optional_closures
         public_module._ankh_assassinate_enabled = "assassinate" in optional_closures
+        public_module._ankh_autorun_enabled = "autorun" in optional_closures
         public_module._ankh_enemy_surge_enabled = "enemy_surge" in optional_closures
 
         public_module._full_donor_payload = {
@@ -451,6 +455,7 @@ def configure(public_module) -> None:
             "instant": "_ankh_instant_kill_enabled",
             "force": "_ankh_force_hit_enabled",
             "assassinate": "_ankh_assassinate_enabled",
+            "autorun": "_ankh_autorun_enabled",
             "enemy_surge": "_ankh_enemy_surge_enabled",
         }
         labels = {
@@ -458,6 +463,7 @@ def configure(public_module) -> None:
             "instant": "Instant Kill",
             "force": "Force Hit",
             "assassinate": "Assassinate",
+            "autorun": "Autorun",
             "enemy_surge": "Enemy Surge",
         }
 
@@ -516,6 +522,9 @@ def configure(public_module) -> None:
         )
         assassinate_enabled = bool(
             getattr(public_module, "_ankh_assassinate_enabled", False)
+        )
+        autorun_enabled = bool(
+            getattr(public_module, "_ankh_autorun_enabled", False)
         )
         enemy_surge_enabled = bool(
             getattr(public_module, "_ankh_enemy_surge_enabled", False)
@@ -701,6 +710,7 @@ def configure(public_module) -> None:
             instant=instant_enabled,
             force=force_enabled,
             assassinate=assassinate_enabled,
+            autorun=autorun_enabled,
             enemy_surge=enemy_surge_enabled,
         )
 
@@ -719,6 +729,8 @@ def configure(public_module) -> None:
             keep.update(optional_sets.get("force", set()))
         if assassinate_enabled:
             keep.update(optional_sets.get("assassinate", set()))
+        if autorun_enabled:
+            keep.update(optional_sets.get("autorun", set()))
         if enemy_surge_enabled:
             keep.update(optional_sets.get("enemy_surge", set()))
 

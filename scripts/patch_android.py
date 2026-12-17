@@ -126,6 +126,8 @@ def patch_proguard(file_path, game_package):
         f'-keep class {game_package}.ui.ActionIndicator {{ *; }}',
         f'-keep interface {game_package}.ui.ActionIndicator$Action {{ *; }}',
         f'-keepclassmembers class {game_package}.levels.Terrain {{ public static final int *; }}',
+        # Autorun and Assassinate verify that the map is in normal input mode.
+        f'-keepclassmembers class {game_package}.scenes.GameScene {{ static *** cellSelector; static *** defaultCellListener; }}',
         # ModBuffIconCompat resolves semantic buff icons by public field name.
         # Source-build release shrinking must preserve those target fields;
         # binary injection still uses its existing runtime fallback behavior.

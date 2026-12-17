@@ -40,9 +40,11 @@ class AnkhJarUiTests(unittest.TestCase):
         self.assertIn('result.put(FORCE_HIT, "openInfo")', source)
         self.assertIn('result.put(PARRY_RIPOSTE, "openInfo")', source)
         self.assertIn('result.put(ASSASSINATE, "openInfo")', source)
+        self.assertIn('result.put(AUTORUN, "openInfo")', source)
         self.assertIn('result.put(ENEMY_SURGE, "openInfo")', source)
         self.assertIn("ENABLE_PARRY", source)
         self.assertIn("ENABLE_ASSASSINATE", source)
+        self.assertIn("ENABLE_AUTORUN", source)
         self.assertIn("ENABLE_ENEMY_SURGE", source)
 
     def test_ankh_core_includes_last_stand_runtime_ui(self):
@@ -585,6 +587,7 @@ public class Harness {{
                     instant=False,
                     force=False,
                     assassinate=False,
+                    autorun=False,
                     enemy_surge=False,
                 )
             target_class = classes / entry
@@ -629,6 +632,7 @@ public class Harness {{
                     instant=False,
                     force=False,
                     assassinate=False,
+                    autorun=False,
                     enemy_surge=False,
                 )
 
@@ -651,6 +655,7 @@ public class Harness {{
                     instant=False,
                     force=False,
                     assassinate=False,
+                    autorun=False,
                     enemy_surge=False,
                 )
 
@@ -673,9 +678,9 @@ public class Char {{
     public static boolean nativeHit = true;
     public static boolean invulnerable = false;
     public int hp = 10;
-    public String defenseVerb() {
+    public String defenseVerb() {{
         return "Dodge";
-    }
+    }}
     public boolean attack(Char enemy) {{
         if (enemy == null) return false;
         if (invulnerable) return false;

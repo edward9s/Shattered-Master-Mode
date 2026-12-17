@@ -1384,6 +1384,7 @@ def build_ankh_payload(
         "instant": "com/spd/mod/mechanics/ModInstantKill.class",
         "force": "com/spd/mod/mechanics/ModForceHit.class",
         "assassinate": "com/spd/mod/mechanics/ModAssassinate.class",
+        "autorun": "com/spd/mod/mechanics/ModAutorun.class",
         "enemy_surge": "com/spd/mod/mechanics/ModEnemySurge.class",
     }
     optional_labels = {
@@ -1391,6 +1392,7 @@ def build_ankh_payload(
         "instant": "Instant Kill",
         "force": "Force Hit",
         "assassinate": "Assassinate",
+        "autorun": "Autorun",
         "enemy_surge": "Enemy Surge",
     }
     optional_closures: dict[str, set[str]] = {}
@@ -1438,6 +1440,7 @@ public class SmmBuffClickPatcher {
     static final boolean ENABLE_INSTANT = __ENABLE_INSTANT__;
     static final boolean ENABLE_FORCE = __ENABLE_FORCE__;
     static final boolean ENABLE_ASSASSINATE = __ENABLE_ASSASSINATE__;
+    static final boolean ENABLE_AUTORUN = __ENABLE_AUTORUN__;
     static final boolean ENABLE_ENEMY_SURGE = __ENABLE_ENEMY_SURGE__;
 
     static final String LAST_STAND = "com/spd/mod/mechanics/ModLastStand";
@@ -1445,6 +1448,7 @@ public class SmmBuffClickPatcher {
     static final String INSTANT_KILL = "com/spd/mod/mechanics/ModInstantKill";
     static final String FORCE_HIT = "com/spd/mod/mechanics/ModForceHit";
     static final String ASSASSINATE = "com/spd/mod/mechanics/ModAssassinate";
+    static final String AUTORUN = "com/spd/mod/mechanics/ModAutorun";
     static final String ENEMY_SURGE = "com/spd/mod/mechanics/ModEnemySurge";
 
     static final String INFO_HELPER = "smm$nativeInfo";
@@ -1464,6 +1468,7 @@ public class SmmBuffClickPatcher {
         if (ENABLE_INSTANT) result.put(INSTANT_KILL, "openInfo");
         if (ENABLE_FORCE) result.put(FORCE_HIT, "openInfo");
         if (ENABLE_ASSASSINATE) result.put(ASSASSINATE, "openInfo");
+        if (ENABLE_AUTORUN) result.put(AUTORUN, "openInfo");
         if (ENABLE_ENEMY_SURGE) result.put(ENEMY_SURGE, "openInfo");
         return result;
     }
@@ -2627,6 +2632,7 @@ def patch_buff_click_jar(
     instant: bool,
     force: bool,
     assassinate: bool,
+    autorun: bool,
     enemy_surge: bool,
 ) -> tuple[str, Path]:
     helper = work / "SmmBuffClickPatcher.java"
@@ -2639,6 +2645,7 @@ def patch_buff_click_jar(
         .replace("__ENABLE_INSTANT__", str(instant).lower())
         .replace("__ENABLE_FORCE__", str(force).lower())
         .replace("__ENABLE_ASSASSINATE__", str(assassinate).lower())
+        .replace("__ENABLE_AUTORUN__", str(autorun).lower())
         .replace("__ENABLE_ENEMY_SURGE__", str(enemy_surge).lower()),
         encoding="utf-8",
     )
@@ -2904,6 +2911,7 @@ def run_ankh_only(
         "instant": "Instant Kill",
         "force": "Force Hit",
         "assassinate": "Assassinate",
+        "autorun": "Autorun",
         "enemy_surge": "Enemy Surge",
     }
     for feature, feature_payload in optional_payloads.items():
@@ -2949,6 +2957,8 @@ def run_ankh_only(
     payload_features = set(enabled_features)
     if "assassinate" in adapted_optional:
         payload_features.add("assassinate")
+    if "autorun" in adapted_optional:
+        payload_features.add("autorun")
     if "enemy_surge" in adapted_optional:
         payload_features.add("enemy_surge")
 
@@ -2961,6 +2971,7 @@ def run_ankh_only(
         instant="instant" in payload_features,
         force="force" in payload_features,
         assassinate="assassinate" in payload_features,
+        autorun="autorun" in payload_features,
         enemy_surge="enemy_surge" in payload_features,
     )
     parry_overlay_classes = (
@@ -3031,7 +3042,7 @@ def print_help() -> None:
         "Inject SMM into an SPD-derived desktop JAR using smm-inject-donor.jar beside this script.\n\n"
         "modes:\n"
         "  default       inject the full supported SMM payload\n"
-        "  --ankh-only   inject ModAnkh + Last Stand/Tag core; add Parry/Riposte, Instant Kill, Force Hit, Assassinate, and Enemy Surge when compatible\n\n"
+        "  --ankh-only   inject ModAnkh + Last Stand/Tag core; add Parry/Riposte, Instant Kill, Force Hit, Assassinate, Autorun, and Enemy Surge when compatible\n\n"
         "options:\n"
         "  --out PATH    output JAR (default: <target>-SMM.jar or <target>-SMM-Ankh.jar)\n"
         "  --keep-work   keep temporary work files\n"
@@ -3078,7 +3089,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     injector.log(
         "Injection mode: "
         + (
-            "ModAnkh only (core: Store + Loot + Console + Last Stand + Tag; optional: Parry/Riposte, Instant Kill, Force Hit, Assassinate, Enemy Surge)"
+            "ModAnkh only (core: Store + Loot + Console + Last Stand + Tag; optional: Parry/Riposte, Instant Kill, Force Hit, Assassinate, Autorun, Enemy Surge)"
             if parsed.ankh_only else "full SMM"
         )
     )
@@ -3152,6 +3163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             instant=True,
             force=True,
             assassinate=True,
+            autorun=True,
             enemy_surge=True,
         )
         parry_overlay_classes = patch_parry_overlay_classes(

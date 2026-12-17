@@ -53,14 +53,24 @@ public class ModAssassin {
             return;
         }
 
+        performAt(attacker, target, bestPos, new Callback() {
+            @Override public void call() {
+                // Manual Assassinate stays in the same actor tick.
+            }
+        });
+    }
+
+    static void performAt(Char attacker, Char target, int bestPos, Callback finished) {
         // 傳送失敗直接中止，絕不在位置未確認的情況下發動攻擊
         if (!ModFlash.perform(attacker, bestPos)) {
+            finished.call();
             return;
         }
 
         // 以「實際落點」複驗攻擊範圍。bestPos 在搜尋時已驗證過。
         if (!canAttackFromCurrentPosition(attacker, target)) {
             GLog.w("Target is out of reach", new Object[0]);
+            finished.call();
             return;
         }
 
@@ -94,15 +104,10 @@ public class ModAssassin {
         CharSprite sprite = attacker.sprite;
         int targetPos = target.pos;
         if (sprite != null) {
-            // Damage is already resolved synchronously. A no-op callback keeps this
-            // animation visual-only and prevents Hero.onAttackComplete() from charging
-            // a normal attack turn on forks where CharSprite does that automatically.
-            sprite.attack(targetPos, new Callback() {
-                @Override
-                public void call() {
-                    // Assassinate intentionally stays in the same actor tick.
-                }
-            });
+            // Visual only. Never charge Hero.onAttackComplete for this hit.
+            sprite.attack(targetPos, finished);
+        } else {
+            finished.call();
         }
 
         // Assassinate is intentionally turn-free. Do not spend or round actor time.
@@ -113,7 +118,7 @@ public class ModAssassin {
      * 且仍可攻擊目標的落點。攻擊可行性委託角色自己的 canAttack(Char)；
      * Char 基類本身沒有這個 API，因此非 Hero 由相容層解析。
      */
-    private static int findBestPos(Char attacker, Char target) {
+    static int findBestPos(Char attacker, Char target) {
         ArrayList<Integer> path = findSmartPath(attacker, target.pos, attacker.pos);
 
         int bestPos = -1;

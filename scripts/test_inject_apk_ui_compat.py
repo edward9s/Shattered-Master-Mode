@@ -148,14 +148,14 @@ class ApkUiCompatTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             target = root / "target.apk"
             with zipfile.ZipFile(target, "w") as zf:
-                zf.writestr("classes.dex", b"dex\nORIGINAL1")
+                zf.writestr("classes.dex", b"dex\nORIGINAL1".ljust(112, b"\0"))
                 zf.writestr("classes2.dex", b"dex\nORIGINAL2")
                 zf.writestr("asset.txt", b"asset")
 
             overlay = root / "overlay.dex"
             overlay.write_bytes(b"dex\nOVERLAY")
             replacement = root / "pruned-classes.dex"
-            replacement.write_bytes(b"dex\nPRUNED1")
+            replacement.write_bytes(b"dex\nPRUNED1".ljust(112, b"\0"))
             output = root / "out.apk"
 
             mapping = injector.rebuild_apk(
@@ -171,7 +171,7 @@ class ApkUiCompatTests(unittest.TestCase):
 
             with zipfile.ZipFile(output) as zf:
                 self.assertEqual(b"dex\nOVERLAY", zf.read("classes.dex"))
-                self.assertEqual(b"dex\nPRUNED1", zf.read("classes2.dex"))
+                self.assertEqual(b"dex\nPRUNED1".ljust(112, b"\0"), zf.read("classes2.dex"))
                 self.assertEqual(b"dex\nORIGINAL2", zf.read("classes3.dex"))
                 self.assertEqual(b"asset", zf.read("asset.txt"))
 
@@ -198,6 +198,7 @@ class ApkUiCompatTests(unittest.TestCase):
             instant=True,
             force=True,
             assassinate=True,
+            autorun=True,
             enemy_surge=True,
         )
         patched = buff_click.patch(
@@ -210,6 +211,7 @@ class ApkUiCompatTests(unittest.TestCase):
             "Lcom/spd/mod/mechanics/ModInstantKill;->openInfo()V",
             "Lcom/spd/mod/mechanics/ModForceHit;->openInfo()V",
             "Lcom/spd/mod/mechanics/ModAssassinate;->openInfo()V",
+            "Lcom/spd/mod/mechanics/ModAutorun;->openInfo()V",
             "Lcom/spd/mod/mechanics/ModEnemySurge;->openInfo()V",
         ):
             self.assertIn(hook, patched)
@@ -232,6 +234,7 @@ class ApkUiCompatTests(unittest.TestCase):
             instant=True,
             force=False,
             assassinate=True,
+            autorun=True,
             enemy_surge=True,
         )
         patched = buff_click.patch(
@@ -266,6 +269,7 @@ class ApkUiCompatTests(unittest.TestCase):
             instant=False,
             force=False,
             assassinate=False,
+            autorun=False,
             enemy_surge=False,
         )
         patched = buff_click.patch(
@@ -400,12 +404,19 @@ class ApkUiCompatTests(unittest.TestCase):
         last_stand_tag = full_prefix + "journal/ModLastStandTag;"
         parry = full_prefix + "mechanics/ModParryRiposte;"
         assassinate = full_prefix + "mechanics/ModAssassinate;"
+        autorun = full_prefix + "mechanics/ModAutorun;"
         enemy_surge = full_prefix + "mechanics/ModEnemySurge;"
         ankh_item = object()
         last_stand_item = SimpleNamespace(descriptor=last_stand)
         last_stand_tag_item = SimpleNamespace(descriptor=last_stand_tag)
-        parry_item = SimpleNamespace(descriptor=parry)
+        char = GAME + "actors/Char;"
+        parry_item = SimpleNamespace(descriptor=parry, methods={
+            ("onHitCheck", f"({char}{char})Z"): {"public", "static"},
+            ("resolveDirectDamage", f"({char}ILjava/lang/Object;){char}"): {"public", "static"},
+            ("defenseVerb", f"({char})Ljava/lang/String;"): {"public", "static"},
+        })
         assassinate_item = SimpleNamespace(descriptor=assassinate)
+        autorun_item = SimpleNamespace(descriptor=autorun)
         enemy_surge_item = SimpleNamespace(descriptor=enemy_surge)
 
         def dependencies(item):
@@ -415,6 +426,7 @@ class ApkUiCompatTests(unittest.TestCase):
 
         fake_injector = SimpleNamespace(
             MOD_ANKH=mod_ankh,
+            SOURCE_GAME_DESCRIPTOR_PREFIX=GAME,
             TARGET_API_PREFIXES=("Ltarget/",),
             InjectError=FakeInjectError,
             smali_dependencies=dependencies,
@@ -439,6 +451,7 @@ class ApkUiCompatTests(unittest.TestCase):
                 last_stand_tag: last_stand_tag_item,
                 parry: parry_item,
                 assassinate: assassinate_item,
+                autorun: autorun_item,
                 enemy_surge: enemy_surge_item,
             },
             {},
@@ -452,6 +465,7 @@ class ApkUiCompatTests(unittest.TestCase):
         )
         self.assertTrue(public_module._ankh_parry_riposte_enabled)
         self.assertTrue(public_module._ankh_assassinate_enabled)
+        self.assertTrue(public_module._ankh_autorun_enabled)
         self.assertTrue(public_module._ankh_enemy_surge_enabled)
         self.assertEqual(
             {parry},
@@ -460,6 +474,9 @@ class ApkUiCompatTests(unittest.TestCase):
         self.assertEqual(
             {assassinate},
             public_module._ankh_optional_payload_descriptors["assassinate"],
+        )
+        self.assertEqual(
+            {autorun}, public_module._ankh_optional_payload_descriptors["autorun"],
         )
         self.assertEqual(
             {enemy_surge},

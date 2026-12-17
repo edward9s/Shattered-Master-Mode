@@ -82,6 +82,7 @@ When the target is compatible, it also adds these optional buffs:
 - Instant Kill
 - Force Hit
 - Assassinate
+- Autorun
 - Enemy Surge
 
 If one of those optional features is incompatible with the target fork, the injector skips that feature instead of failing the entire minimal injection.
@@ -96,6 +97,17 @@ TARGET-SMM-Ankh.jar
 ```
 
 Use `--out` to choose another output path.
+
+### Autorun
+
+Apply `ModAutorun` to the hero from the buff menu or use `affect ModAutorun` in the Debug Console. Tap the running icon to configure it. Both switches default to off and are saved with the hero.
+
+- **Run** and the play/pause tag control the same switch. Run fights awake enemies, picks up items, opens doors and containers, tramples grass and explores. It opens locks without consuming keys. Tombs and remains can still trigger native effects. Shops are left alone.
+- **Clear** lets Run descend after exploration. Carrying the Amulet prioritizes the way back up. Without Run, Clear has no effect.
+- If **Assassinate** is enabled, Run can use its turn-free attack. Clear can flash to safe unexplored cells after walking options run out. Each buff works independently.
+- After a failed pickup with a full pack, one spare stack goes into Last Stand storage, otherwise ModAnkh storage. With neither available, eligible stacks can go to the next regular floor. Potions and scrolls never go down the chasm. Equipped, quickslotted and unique items, keys, bags and ModAnkh stay with the hero.
+
+Autorun does not heal the hero or solve custom boss mechanics. When no action is available, Run switches off. Toggle it again after resolving the obstruction. Rebuild the Injection Kit to include the new classes.
 
 ### APK signing
 

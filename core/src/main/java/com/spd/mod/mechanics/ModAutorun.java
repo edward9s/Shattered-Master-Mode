@@ -1,0 +1,204 @@
+package com.spd.mod.mechanics;
+
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
+import com.shatteredpixel.shatteredpixeldungeon.scenes.CellSelector;
+import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
+import com.shatteredpixel.shatteredpixeldungeon.scenes.PixelScene;
+import com.shatteredpixel.shatteredpixeldungeon.ui.Tag;
+import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
+import com.spd.mod.journal.ModRuntimeTagStack;
+import com.spd.mod.journal.WndAutorunInfo;
+import com.watabou.noosa.ColorBlock;
+import com.watabou.noosa.Game;
+import com.watabou.utils.Bundle;
+import com.watabou.utils.Callback;
+
+import java.lang.reflect.Field;
+
+/** Only the two user choices survive a reload. The scene owns the controller. */
+public class ModAutorun extends Buff {
+    private boolean run;
+    private boolean clear;
+    private volatile RunTag tag;
+    private volatile boolean pending;
+
+    {
+        type = buffType.POSITIVE;
+        announced = true;
+        revivePersists = true;
+    }
+
+    public static ModAutorun find(Char ch) {
+        if (ch != null) {
+            for (ModAutorun buff : ch.buffs(ModAutorun.class)) return buff;
+        }
+        return null;
+    }
+
+    @Override public int icon() { return ModBuffIconCompat.get("HASTE"); }
+    public String name() { return "Autorun"; }
+    @Override public String toString() { return name(); }
+    @Override public String desc() {
+        return "Run fights, explores, tramples grass and opens doors and containers without keys. "
+                + "Clear descends after exploration or ascends with the Amulet. "
+                + "Enable Assassinate for automatic strikes and flashes. "
+                + "Overflow goes to Last Stand, then ModAnkh, "
+                + "or to the next floor if neither is held. Use the side button to toggle Run.";
+    }
+
+    public boolean runEnabled() { return run; }
+    public boolean clearEnabled() { return clear; }
+
+    public void toggleRun() {
+        run = !run;
+        if (tag != null) tag.controller = null;
+    }
+
+    public void toggleClear() { clear = !clear; }
+
+    public void openInfo() {
+        if (find(target) == this) GameScene.show(new WndAutorunInfo(this));
+    }
+
+    @Override public void storeInBundle(Bundle bundle) {
+        super.storeInBundle(bundle);
+        bundle.put("run", run);
+        bundle.put("clear", clear);
+    }
+
+    @Override public void restoreFromBundle(Bundle bundle) {
+        super.restoreFromBundle(bundle);
+        run = bundle.getBoolean("run");
+        clear = bundle.getBoolean("clear");
+    }
+
+    @Override public boolean attachTo(Char ch) {
+        if (!(ch instanceof Hero) || !super.attachTo(ch)) return false;
+        install();
+        return true;
+    }
+
+    @Override public void fx(boolean on) {
+        if (on) install();
+    }
+
+    @Override public void detach() {
+        tag = null;
+        super.detach();
+    }
+
+    @Override public boolean act() {
+        install();
+        spend(TICK);
+        return true;
+    }
+
+    private void install() {
+        RunTag current = tag;
+        if (pending || !(Game.scene() instanceof GameScene) || target != Dungeon.hero
+                || (current != null && current.parent == Game.scene() && current.exists)) return;
+        pending = true;
+        Game.runOnRenderThread(new Callback() {
+            @Override public void call() {
+                pending = false;
+                if (!(Game.scene() instanceof GameScene) || find(Dungeon.hero) != ModAutorun.this
+                        || (tag != null && tag.parent == Game.scene() && tag.exists)) return;
+                tag = new RunTag();
+                tag.camera = PixelScene.uiCamera;
+                Game.scene().addToFront(tag);
+                ModRuntimeTagStack.register(tag, 30);
+            }
+        });
+    }
+
+    // A targeting cursor also accepts map input. Never submit an action to it.
+    private static final class MapInput {
+        static final Field selector = field("cellSelector");
+        static final Field listener = field("defaultCellListener");
+
+        private static Field field(String name) {
+            try {
+                Field f = GameScene.class.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (ReflectiveOperationException | SecurityException e) {
+                return null;
+            }
+        }
+
+        static boolean ready() throws IllegalAccessException {
+            if (selector == null || listener == null) throw new IllegalAccessException();
+            CellSelector map = (CellSelector) selector.get(null);
+            return map != null && map.enabled && map.listener != null
+                    && map.listener == listener.get(null);
+        }
+    }
+
+    private final class RunTag extends Tag {
+        private final ColorBlock[] play = new ColorBlock[5];
+        private final ColorBlock[] pause = new ColorBlock[2];
+        private AutorunController controller;
+
+        RunTag() {
+            super(0x386B56);
+            setColor(0x386B56);
+            for (int i = 0; i < play.length; i++) add(play[i] = new ColorBlock(2, 11-2*i, 0xFFFFFFFF));
+            for (int i = 0; i < pause.length; i++) add(pause[i] = new ColorBlock(3, 11, 0xFFFFFFFF));
+            setSize(SIZE, SIZE);
+        }
+
+        @Override protected void layout() {
+            super.layout();
+            for (int i = 0; i < play.length; i++) {
+                play[i].x = x + (width-10)/2 + 2*i;
+                play[i].y = y + (height-play[i].height())/2;
+                PixelScene.align(play[i]);
+            }
+            for (int i = 0; i < pause.length; i++) {
+                pause[i].x = x + (width-9)/2 + 6*i;
+                pause[i].y = y + (height-11)/2;
+                PixelScene.align(pause[i]);
+            }
+        }
+
+        @Override protected void onClick() {
+            super.onClick();
+            toggleRun();
+        }
+
+        @Override public void update() {
+            Hero hero = Dungeon.hero;
+            if (target != hero || hero == null || parent != Game.scene() || tag != this) {
+                ModRuntimeTagStack.unregister(this);
+                killAndErase();
+                return;
+            }
+            ModRuntimeTagStack.layout();
+            for (ColorBlock bar : play) bar.visible = !run;
+            for (ColorBlock bar : pause) bar.visible = run;
+            super.update();
+            if (ModRuntimeTagStack.hasOpenWindow()) return;
+            ModRuntimeTagStack.givePointerPriority(this);
+            if (!run || !hero.ready || hero.curAction != null || !hero.isAlive()
+                    || Dungeon.level == null || GameScene.interfaceBlockingHero()) return;
+            try {
+                if (!MapInput.ready()) return;
+            } catch (IllegalAccessException e) {
+                toggleRun();
+                GLog.w("Autorun stopped: cannot verify map input.");
+                return;
+            }
+            if (controller == null) controller = new AutorunController();
+            if (!controller.step(hero, Dungeon.level, clear)) toggleRun();
+        }
+
+        @Override public void destroy() {
+            ModRuntimeTagStack.unregister(this);
+            if (tag == this) tag = null;
+            super.destroy();
+        }
+    }
+}

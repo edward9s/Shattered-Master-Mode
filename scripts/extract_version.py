@@ -1,10 +1,14 @@
 import re
 import sys
+from pathlib import Path
 
 def extract_version(file_path):
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
+
+        if 'public static final String VERSION = ModVersion.VERSION;' in content:
+            content = Path(file_path).with_name('ModVersion.java').read_text(encoding='utf-8')
 
         # Prefer the compile-time VERSION constant used by narrow injection
         # payloads. Keep the old literal-return form as a compatibility fallback.

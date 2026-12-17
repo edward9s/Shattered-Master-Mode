@@ -665,6 +665,8 @@ def patch_buff_indicator(file_path: Path) -> None:
 {indent}\t\t((com.spd.mod.mechanics.ModForceHit) buff).openInfo();
 {indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModAssassinate) {{
 {indent}\t\t((com.spd.mod.mechanics.ModAssassinate) buff).openInfo();
+{indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModAutorun) {{
+{indent}\t\t((com.spd.mod.mechanics.ModAutorun) buff).openInfo();
 {indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModEnemySurge) {{
 {indent}\t\t((com.spd.mod.mechanics.ModEnemySurge) buff).openInfo();
 {indent}\t}} else if (buff.icon() != NONE) {{
@@ -680,6 +682,7 @@ def patch_buff_indicator(file_path: Path) -> None:
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModInstantKill
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModForceHit
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModAssassinate
+{method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModAutorun
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModEnemySurge) {{
 {method_indent}\t\tif (buff.icon() != NONE) GameScene.show(new WndInfoBuff(buff));
 {method_indent}\t\treturn true;
