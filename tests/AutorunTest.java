@@ -35,8 +35,9 @@ public class AutorunTest {
     private static final class Ability extends Buff implements ModAutoAttack {
         int strikes;
         int flashed = -1;
+        int landing = -1;
         @Override public boolean assassinEnabled() { return true; }
-        @Override public int landing(Char enemy) { return target.pos; }
+        @Override public int landing(Char enemy) { return landing >= 0 ? landing : target.pos; }
         @Override public void strike(Char enemy, int landing, Callback finished) {
             strikes++;
             finished.call();
@@ -225,6 +226,17 @@ public class AutorunTest {
         ModForceHit.forceHitCheck(remote, hero);
         assert new AutorunController().step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 23;
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        ability.landing = 23;
+        ModAutorun.recordAttack(remote, hero);
+        assert new AutorunController().step(hero, level, true, false);
+        assert ability.flashed == 23 && ability.strikes == 0;
+        hero.pos = 24;
+        ModAutorun.recordAttack(remote, hero);
+        assert new AutorunController().step(hero, level, true, true);
+        assert ability.strikes == 1;
+        ability.detach();
         // An offscreen adjacent enemy is not a ranged-attack observation.
         remote.pos = 23;
         level.heroFOV[23] = false;

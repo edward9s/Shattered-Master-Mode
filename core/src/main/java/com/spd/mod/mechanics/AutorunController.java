@@ -248,7 +248,7 @@ final class AutorunController implements Callback {
                     ability.strike(source, landing, this);
                     return true;
                 }
-                if (landing != hero.pos && path.attackLanding(landing)
+                if (!hero.canAttack(source) && landing != hero.pos && path.attackLanding(landing)
                         && level.distance(landing, source.pos) < level.distance(hero.pos, source.pos)) {
                     if (flash(hero, ability, landing)) {
                         remote = null;
@@ -257,7 +257,7 @@ final class AutorunController implements Callback {
                 }
                 // The assassin path may not exist through walls. A safe
                 // adjacent landing is enough for native combat next turn.
-                for (int cell = 0; cell < level.length(); cell++) {
+                for (int cell = 0; !hero.canAttack(source) && cell < level.length(); cell++) {
                     if (cell != hero.pos && level.distance(cell, remote.cell) == 1
                             && path.attackLanding(cell) && flash(hero, ability, cell)) {
                         remote = null;

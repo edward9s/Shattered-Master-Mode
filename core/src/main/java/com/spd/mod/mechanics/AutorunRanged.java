@@ -14,6 +14,7 @@ import java.lang.reflect.Modifier;
 /** Optional native ranged actions. Never synthesize damage, ammo or charge costs. */
 final class AutorunRanged {
     private boolean disabled;
+    private boolean dispatching;
     private static final String ITEMS = Item.class.getName().substring(0,
             Item.class.getName().lastIndexOf('.') + 1);
 
@@ -32,7 +33,7 @@ final class AutorunRanged {
             case "ThrowingStone": case "ThrowingKnife": case "Shuriken":
             case "ThrowingSpear": case "FishingSpear": case "ThrowingClub":
             case "ThrowingHammer": case "Tomahawk": case "Javelin":
-            case "Trident": case "Kunai": case "Bolas":
+            case "Trident": case "Kunai": case "Bolas": case "ThrowingSpike":
                 return true;
             default: return false;
         }
@@ -59,6 +60,11 @@ final class AutorunRanged {
             return false;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             disabled = true;
+            if (dispatching) {
+                // The native item action may already have consumed time or
+                // started animation. Never submit a second action this turn.
+                throw new IllegalStateException("Autorun native ranged dispatch failed", e);
+            }
             GLog.w("Autorun: native ranged actions unavailable until Run resets: " + e);
             return false;
         }
@@ -81,7 +87,7 @@ final class AutorunRanged {
             if (strength.getReturnType() != int.class
                     || (Integer) strength.invoke(item) > hero.STR()) return false;
         }
-        Method aim = type.getMethod("throwPos", Hero.class, int.class);
+        Method aim = type.getMethod(wand ? "targetingPos" : "throwPos", Hero.class, int.class);
         if (aim.getReturnType() != int.class || (Integer) aim.invoke(item, hero, cell) != cell)
             return false;
         Class<?> owner = wand ? Class.forName(ITEMS + "wands.Wand", false, Item.class.getClassLoader())
@@ -94,6 +100,7 @@ final class AutorunRanged {
 
         // Let execute establish the actual native item/user and selector.
         // The normal selector entry point owns aiming, animation, charge and time.
+        dispatching = true;
         item.execute(hero, action);
         CellSelector map = ModAutorun.MapInput.map();
         if (map == null || map.listener != listener || !map.enabled || !hero.ready) {
@@ -112,6 +119,7 @@ final class AutorunRanged {
             disabled = true;
             GLog.w("Autorun: ranged action did not start; disabled until Run resets.");
         }
+        dispatching = false;
         return true;
     }
 }
