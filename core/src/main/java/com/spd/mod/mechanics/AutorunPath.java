@@ -392,7 +392,7 @@ final class AutorunPath {
 
     private boolean motionFloor(int cell) {
         return level.visited[cell] && level.passable[cell] && !level.solid[cell]
-                && !level.avoid[cell] && !danger[cell] && !hazard(cell) && !locked(cell)
+                && !level.avoid[cell] && safeTerrain(cell) && !hazard(cell) && !locked(cell)
                 && level.plants.get(cell, null) == null
                 && level.map[cell] != HIGH_GRASS && level.map[cell] != FURROWED_GRASS;
     }

@@ -1176,8 +1176,10 @@ MOTION_DESCRIPTOR = "Lcom/spd/mod/mechanics/AutorunMotion;"
 def supports_autorun_motion(target_index, game_prefix):
     trigger = target_index.get(injector.game_descriptor(game_prefix, "actors/buffs/TargetActTriggerBuff"))
     hero = target_index.get(injector.game_descriptor(game_prefix, "actors/hero/Hero"))
-    return (trigger is not None and hero is not None
-            and "public" in trigger.methods.get(("onTargetAct", "()V"), frozenset())
+    if trigger is None or hero is None:
+        return False
+    flags = trigger.methods.get(("onTargetAct", "()V"), frozenset())
+    return ("public" in flags and not flags.intersection({"final", "static"})
             and "->onTargetAct()V" in hero.text)
 
 
