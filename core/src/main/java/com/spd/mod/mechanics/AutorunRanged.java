@@ -1,11 +1,14 @@
 package com.spd.mod.mechanics;
 
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.CellSelector;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
+import com.shatteredpixel.shatteredpixeldungeon.ui.QuickSlotButton;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -56,12 +59,15 @@ final class AutorunRanged {
             // Resolve the native selector entry point before opening anything.
             Method select = CellSelector.class.getMethod("select", int.class, int.class);
             if (select.getReturnType() != void.class) throw new NoSuchMethodException("select");
+            Method autoAim = QuickSlotButton.class.getMethod("autoAim", Char.class, Item.class);
+            if (!Modifier.isStatic(autoAim.getModifiers()) || autoAim.getReturnType() != int.class)
+                throw new NoSuchMethodException("autoAim");
             for (int pass = 0; pass < 2; pass++) {
                 for (Item item : hero.belongings.backpack) {
                     if (item.quantity() <= 0) continue;
                     boolean wand = pass == 0;
                     if (wand ? !wand(item) : !missile(item)) continue;
-                    if (use(hero, enemy, item, wand, select)) return true;
+                    if (use(hero, enemy, item, wand, select, autoAim)) return true;
                 }
             }
             return false;
@@ -77,26 +83,34 @@ final class AutorunRanged {
         }
     }
 
-    private boolean use(Hero hero, Mob enemy, Item item, boolean wand, Method select)
+    // Match QuickSlot: an unsuccessful native auto-aim still permits
+    // directly aiming at the target (e.g. cone and piercing wands).
+    static int aimCell(int aimed, int target) {
+        return aimed == -1 ? target : aimed;
+    }
+
+    private boolean use(Hero hero, Mob enemy, Item item, boolean wand, Method select, Method autoAim)
             throws ReflectiveOperationException {
-        int cell = enemy.pos;
         Class<?> type = item.getClass();
         String action = wand ? "ZAP" : "THROW";
         if (!item.actions(hero).contains(action)) return false;
         if (wand) {
             Field charges = type.getField("curCharges");
             if (charges.getType() != int.class || charges.getInt(item) <= 0) return false;
-            Method ready = type.getMethod("tryToZap", Hero.class, int.class);
-            if (ready.getReturnType() != boolean.class
-                    || !(Boolean) ready.invoke(item, hero, cell)) return false;
         } else {
             Method strength = type.getMethod("STRReq");
             if (strength.getReturnType() != int.class
                     || (Integer) strength.invoke(item) > hero.STR()) return false;
         }
-        Method aim = type.getMethod(wand ? "targetingPos" : "throwPos", Hero.class, int.class);
-        if (aim.getReturnType() != int.class || (Integer) aim.invoke(item, hero, cell) != cell)
+        int cell = aimCell((Integer) autoAim.invoke(null, enemy, item), enemy.pos);
+        if (cell < 0 || cell >= Dungeon.level.length() || cell == hero.pos)
             return false;
+        if (wand) {
+            Method ready = type.getMethod("tryToZap", Hero.class, int.class);
+            if (ready.getReturnType() != boolean.class)
+                throw new NoSuchMethodException("tryToZap");
+            if (!(Boolean) ready.invoke(item, hero, cell)) return false;
+        }
         Class<?> owner = wand ? Class.forName(ITEMS + "wands.Wand", false, Item.class.getClassLoader())
                 : Item.class;
         Field field = owner.getDeclaredField(wand ? "zapper" : "thrower");

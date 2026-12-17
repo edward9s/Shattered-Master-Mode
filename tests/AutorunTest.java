@@ -672,6 +672,9 @@ public class AutorunTest {
         thrown.cursed = true;
         assert AutorunRanged.missile(thrown);
         assert !AutorunRanged.missile(new Item());
+        assert AutorunRanged.aimCell(23, 24) == 23;
+        assert AutorunRanged.aimCell(-1, 24) == 24;
+        assert AutorunRanged.wand(new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfFireblast());
         testRing(hero);
         testEquipment(hero);
         testStrength(hero);
