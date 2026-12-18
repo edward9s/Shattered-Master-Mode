@@ -56,9 +56,11 @@ final class AutorunRanged {
                 || enemy.pos == hero.pos || !enemy.isAlive() || !clearImpact(hero, enemy)) return false;
         try {
             if (!ModAutorun.MapInput.ready()) return false;
-            // Resolve the native selector entry point before opening anything.
-            Method select = CellSelector.class.getMethod("select", int.class, int.class);
-            if (select.getReturnType() != void.class) throw new NoSuchMethodException("select");
+            // QuickSlot uses the same native dispatcher on old and new hosts.
+            // Resolve it before opening the selector; it owns the select ABI.
+            Method handleCell = GameScene.class.getMethod("handleCell", int.class);
+            if (!Modifier.isStatic(handleCell.getModifiers()) || handleCell.getReturnType() != void.class)
+                throw new NoSuchMethodException("GameScene.handleCell(int)");
             Method autoAim = QuickSlotButton.class.getMethod("autoAim", Char.class, Item.class);
             if (!Modifier.isStatic(autoAim.getModifiers()) || autoAim.getReturnType() != int.class)
                 throw new NoSuchMethodException("autoAim");
@@ -67,7 +69,7 @@ final class AutorunRanged {
                     if (item.quantity() <= 0) continue;
                     boolean wand = pass == 0;
                     if (wand ? !wand(item) : !missile(item)) continue;
-                    if (use(hero, enemy, item, wand, select, autoAim)) return true;
+                    if (use(hero, enemy, item, wand, handleCell, autoAim)) return true;
                 }
             }
             return false;
@@ -89,7 +91,7 @@ final class AutorunRanged {
         return aimed == -1 ? target : aimed;
     }
 
-    private boolean use(Hero hero, Mob enemy, Item item, boolean wand, Method select, Method autoAim)
+    private boolean use(Hero hero, Mob enemy, Item item, boolean wand, Method handleCell, Method autoAim)
             throws ReflectiveOperationException {
         Class<?> type = item.getClass();
         String action = wand ? "ZAP" : "THROW";
@@ -129,7 +131,7 @@ final class AutorunRanged {
             throw new IllegalStateException("Unexpected native ranged selector");
         }
         try {
-            select.invoke(map, cell, 0);
+            handleCell.invoke(null, cell);
         } catch (ReflectiveOperationException | RuntimeException e) {
             if (map.listener == listener) GameScene.cancelCellSelector();
             // Do not try another weapon after a possibly committed native cast.
