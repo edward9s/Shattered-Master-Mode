@@ -195,6 +195,12 @@ public class ModAutorun extends Buff {
         }
     }
 
+    /** Shared entry for the native trigger and legacy binary Hero.act hook. */
+    public static boolean onHeroAct(Hero hero) {
+        ModAutorun owner = find(hero);
+        return owner != null && owner.continueMotion(hero);
+    }
+
     boolean continueMotion(Hero hero) {
         RunTag current = tag;
         if (!run || target != hero || hero != Dungeon.hero || current == null

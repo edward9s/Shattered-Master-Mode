@@ -437,6 +437,7 @@ class ApkUiCompatTests(unittest.TestCase):
         public_module = SimpleNamespace(
             injector=fake_injector,
             FULL_SMM_PREFIX=full_prefix,
+            MOTION_DESCRIPTOR=full_prefix + "mechanics/AutorunMotion;",
             _current_abi_profile=Profile(),
             _current_game_prefix=None,
             _original_find_class=None,

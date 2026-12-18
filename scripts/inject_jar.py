@@ -1358,6 +1358,99 @@ def supports_autorun_motion(target: Path, target_game_root: str) -> bool:
                 and b"onTargetAct" in archive.read(hero))
 
 
+AUTORUN_MOTION_HELPER = r'''
+import java.nio.file.*;
+import jdk.internal.org.objectweb.asm.*;
+
+public class SmmHeroMotionPatcher {
+    public static void main(String[] args) throws Exception {
+        ClassReader hero = new ClassReader(Files.readAllBytes(Paths.get(args[0])));
+        ClassReader donor = new ClassReader(Files.readAllBytes(Paths.get(args[1])));
+        String owner = donor.getClassName();
+        String desc = "(L" + hero.getClassName() + ";)Z";
+        final boolean[] available = {false};
+        donor.accept(new ClassVisitor(Opcodes.ASM8) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                if (name.equals("onHeroAct") && type.equals(desc)
+                        && (access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC))
+                                == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) available[0] = true;
+                return null;
+            }
+        }, ClassReader.SKIP_CODE);
+        if (!available[0]) throw new IllegalStateException(
+                "Donor lacks ModAutorun.onHeroAct; rebuild the Injection Kit");
+        ClassWriter writer = new ClassWriter(hero, 0);
+        final int[] count = {0};
+        hero.accept(new ClassVisitor(Opcodes.ASM8, writer) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                MethodVisitor base = super.visitMethod(access, name, type, signature, exceptions);
+                if (!name.equals("act") || !type.equals("()Z")
+                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
+                    return base;
+                count[0]++;
+                return new MethodVisitor(Opcodes.ASM8, base) {
+                    @Override public void visitCode() {
+                        super.visitCode();
+                        super.visitVarInsn(Opcodes.ALOAD, 0);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "onHeroAct", desc, false);
+                        super.visitInsn(Opcodes.POP);
+                    }
+                    @Override public void visitMethodInsn(int opcode, String calledOwner,
+                            String calledName, String calledType, boolean isInterface) {
+                        if (owner.equals(calledOwner) && "onHeroAct".equals(calledName))
+                            throw new IllegalStateException("Hero.act() already contains Autorun motion hook");
+                        super.visitMethodInsn(opcode, calledOwner, calledName, calledType, isInterface);
+                    }
+                    @Override public void visitMaxs(int stack, int locals) {
+                        super.visitMaxs(Math.max(1, stack), locals);
+                    }
+                };
+            }
+        }, 0);
+        if (count[0] != 1) throw new IllegalStateException("Expected one executable Hero.act()Z");
+        Files.write(Paths.get(args[2]), writer.toByteArray());
+    }
+}
+'''
+
+
+def patch_autorun_motion_jar(
+    java: Path, target: Path, work: Path, target_game_root: str,
+    payload: dict[str, bytes], overlays: dict[str, bytes],
+) -> None:
+    if MOTION_ENTRY in payload:
+        return
+    owner = "com/spd/mod/mechanics/ModAutorun.class"
+    if owner not in payload:
+        raise injector.InjectError("Missing ModAutorun payload")
+    entry = target_game_root + "/actors/hero/Hero.class"
+    original = overlays.get(entry)
+    if original is None:
+        with zipfile.ZipFile(target) as archive:
+            original = archive.read(entry)
+    helper = work / "SmmHeroMotionPatcher.java"
+    source = work / "motion-hero.class"
+    donor = work / "motion-donor.class"
+    output = work / "motion-patched-hero.class"
+    helper.write_text(AUTORUN_MOTION_HELPER, encoding="utf-8")
+    source.write_bytes(original)
+    donor.write_bytes(payload[owner])
+    try:
+        injector.run([
+            java, "--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
+            helper, source, donor, output,
+        ])
+    except injector.InjectError as exc:
+        injector.log("Optional Autorun motion skipped: " + str(exc))
+        return
+    if not output.is_file() or not output.read_bytes().startswith(injector.CLASS_MAGIC):
+        raise injector.InjectError("Autorun motion helper did not produce a valid Hero.class")
+    overlays[entry] = output.read_bytes()
+    injector.log("Autorun legacy Hero.act motion hook: OK")
+
+
 def build_ankh_payload(
     donor: zipfile.ZipFile,
     target_game_root: str,
@@ -2997,6 +3090,9 @@ def run_ankh_only(
     for feature in sorted(payload_features):
         payload.update(adapted_optional.get(feature, {}))
 
+    if "autorun" in payload_features:
+        patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+
     initial_buffs = ["com/spd/mod/mechanics/ModLastStand.class"]
     initial_buffs.extend(
         root for feature, root in ANKH_OPTIONAL_ROOTS.items() if feature in payload_features
@@ -3202,6 +3298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parry_overlay_classes = patch_parry_overlay_classes(
             java, target, work, target_game_root
         )
+        patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
 
         injector.step("Repacking target JAR")
         output.parent.mkdir(parents=True, exist_ok=True)

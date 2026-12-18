@@ -1183,6 +1183,47 @@ def supports_autorun_motion(target_index, game_prefix):
             and "->onTargetAct()V" in hero.text)
 
 
+def patch_autorun_motion(text: str, hero_descriptor: str) -> str:
+    hero = injector.SmaliClass.from_text(Path("Hero.smali"), text)
+    flags = hero.methods.get(("act", "()Z"))
+    if flags is None or flags.intersection({"static", "abstract", "native"}):
+        raise injector.InjectError("Target Hero.act()Z is missing or not executable")
+    start, end, block = injector.method_block(text, "act", "()Z")
+    hook = f"Lcom/spd/mod/mechanics/ModAutorun;->onHeroAct({hero_descriptor})Z"
+    if hook in block:
+        raise injector.InjectError("Hero.act() already contains Autorun motion hook")
+    insert_at, indent = _first_smali_instruction(block)
+    block = (block[:insert_at]
+             + f"{indent}invoke-static/range {{p0 .. p0}}, {hook}\n"
+             + block[insert_at:])
+    return text[:start] + block + text[end:]
+
+
+def write_autorun_motion_overlay(directory: Path) -> None:
+    # Modern hosts already call the native TargetActTriggerBuff. Legacy hosts
+    # get the same controller continuation at the entry to Hero.act.
+    if (directory / Path(MOTION_DESCRIPTOR[1:-1] + ".smali")).is_file():
+        return
+    hero_descriptor = injector.game_descriptor(_current_game_prefix, "actors/hero/Hero")
+    donor = directory / "com/spd/mod/mechanics/ModAutorun.smali"
+    donor_class = injector.SmaliClass.parse(donor)
+    if not {"public", "static"}.issubset(
+            donor_class.methods.get(("onHeroAct", f"({hero_descriptor})Z"), frozenset())):
+        raise injector.InjectError("Donor lacks ModAutorun.onHeroAct; rebuild the Injection Kit")
+    target = _current_target_index[hero_descriptor]
+    path = directory / Path(hero_descriptor[1:-1] + ".smali")
+    # Preserve an existing Parry/direct-damage overlay of Hero.
+    original = path.read_text(encoding="utf-8") if path.is_file() else target.text
+    try:
+        patched = patch_autorun_motion(original, hero_descriptor)
+    except injector.InjectError as exc:
+        injector.log("Optional Autorun motion skipped: " + str(exc))
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(patched, encoding="utf-8")
+    injector.log("Autorun legacy Hero.act motion hook: OK")
+
+
 def build_full_debug_payload(
     donor_index: dict[str, injector.SmaliClass],
     target_index: dict[str, injector.SmaliClass],
@@ -1761,6 +1802,7 @@ def compile_smali_with_char_hook(
         )
 
     write_combat_call_overlays(directory, parry=True, force=True)
+    write_autorun_motion_overlay(directory)
     write_action_name_overlay(directory)
     write_buff_click_patch(
         directory,

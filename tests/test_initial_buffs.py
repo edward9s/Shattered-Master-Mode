@@ -111,6 +111,7 @@ class InitialBuffTests(unittest.TestCase):
                 _ankh_core_payload_descriptors={last_stand},
                 _ankh_optional_payload_descriptors={"parry": {parry}, "autorun": {autorun}},
                 write_action_name_overlay=lambda *args: None,
+                write_autorun_motion_overlay=lambda *args: None,
                 write_buff_click_patch=lambda _, **flags: click_flags.update(flags),
             )
             configure(mode)

@@ -30,7 +30,6 @@ import java.util.Set;
 final class AutorunController implements Callback {
     private AutorunPath path;
     private int patrol = -1;
-    private Mob roamingThreat;
     private final HashSet<Item> skipped = new HashSet<>();
     private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
@@ -65,7 +64,8 @@ final class AutorunController implements Callback {
     @Override public void call() { animating = false; }
 
     boolean step(Hero hero, Level level, boolean clear, boolean combo) {
-        if (clear && roamingThreat == null) patrol = -1;
+        boolean lockedEncounter = level.locked && hasActiveEnemy(level);
+        if (clear && !lockedEncounter) patrol = -1;
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -89,11 +89,6 @@ final class AutorunController implements Callback {
         }
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
         path.prepare(hero);
-        Mob mobile = path.mobileThreat();
-        if (mobile != null) roamingThreat = mobile;
-        else if (roamingThreat != null && (!roamingThreat.isAlive()
-                || !level.mobs.contains(roamingThreat)
-                || !cannotFight(hero, roamingThreat))) roamingThreat = null;
         if (hero.pos == from) {
             // A native interruption can cancel a continuation before it moves.
             // Retry through the ordinary controller before blocking the tile.
@@ -245,7 +240,7 @@ final class AutorunController implements Callback {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
-            if (!clear || (level.locked && roamingThreat != null)) return patrol(hero);
+            if (!clear || lockedEncounter) return patrol(hero);
             GLog.w(level.locked ? "Autorun stopped: floor remains locked."
                     : "Autorun stopped: no usable route to the up stairs.");
             return false;
@@ -331,11 +326,13 @@ final class AutorunController implements Callback {
 
         path.prepare(hero);
         // The native FOV refresh follows this hook. Only travel across already
-        // visited floor, and yield to any visible non-allied creature or nearby
-        // creature (including an unseen one). Native new-enemy detection still
+        // visited floor, and yield to any visible or nearby combat target or
+        // threat. Native new-enemy detection still
         // interrupts the replacement Move normally.
         for (Mob mob : level.mobs) {
-            if (mob.isAlive() && mob.alignment != Char.Alignment.ALLY
+            if (mob.isAlive() && (mob.alignment == Char.Alignment.ENEMY
+                    || (mob.alignment == Char.Alignment.NEUTRAL && mimic(mob))
+                    || executableSentry(hero, mob))
                     && (level.heroFOV[mob.pos] || level.distance(hero.pos, mob.pos) <= 2))
                 return false;
         }
@@ -346,7 +343,7 @@ final class AutorunController implements Callback {
                 || level.heaps.get(cell, null) != null
                 || level.getTransition(hero.pos) != null || level.getTransition(cell) != null)
             return false;
-        if (path.resume(hero.pos) != cell) return false;
+        path.consumeMotionStep();
         path.surveyed[hero.pos] = true;
         from = hero.pos;
         next = cell;
@@ -805,6 +802,17 @@ final class AutorunController implements Callback {
         if (!up) AutorunTransition.watch();
         hero.next();
         return true;
+    }
+
+    // Presence is used only to keep a sealed encounter running. Targeting
+    // still requires native visibility; no hidden coordinates are followed.
+    static boolean hasActiveEnemy(Level level) {
+        for (Mob mob : level.mobs) {
+            if (mob.isAlive() && mob.alignment != Char.Alignment.ALLY
+                    && ((mob.alignment == Char.Alignment.ENEMY && !(mob instanceof NPC))
+                    || Char.hasProp(mob, Char.Property.BOSS))) return true;
+        }
+        return false;
     }
 
     private Mob target(Hero hero, Level level) {

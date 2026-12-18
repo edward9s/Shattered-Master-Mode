@@ -144,6 +144,14 @@ final class AutorunPath {
                 }
             }
         }
+        boolean mobileDanger = false;
+        for (Mob threat : threats) {
+            if (!Char.hasProp(threat, Char.Property.IMMOVABLE)) {
+                mobileDanger = true;
+                break;
+            }
+        }
+        if (!mobileDanger) evadeGoal = -1;
         if (lastPosition >= 0 && hero.pos != lastPosition) progress++;
         lastPosition = hero.pos;
         for (int cell = 0; cell < blocked.length; cell++) {
@@ -243,14 +251,6 @@ final class AutorunPath {
 
     boolean dangerous(int p) { return danger[p]; }
     void discardRoute() { remaining = 0; }
-
-    Mob mobileThreat() {
-        for (Mob mob : threats) {
-            if (!Char.hasProp(mob, Char.Property.IMMOVABLE)) return mob;
-        }
-        evadeGoal = -1;
-        return null;
-    }
 
     boolean mobileDanger(int cell) {
         return danger[cell] && !fixedDanger[cell];
@@ -485,10 +485,19 @@ final class AutorunPath {
     // Continuations must be ordinary, previously visited floor with no
     // hazards or hidden-door search pending. The native path remains authoritative.
     int motionStep(int start) {
-        if (remaining == 0 || allowBlobs || allowTraps || !motionFloor(start)) return -1;
+        if (remaining == 0 || allowBlobs || allowTraps || !motionFloor(start)
+                || !Arrays.equals(terrainSnapshot, level.map)
+                || !Arrays.equals(mappedSnapshot, level.mapped)) return -1;
         int cell = cells[remaining - 1];
         return level.distance(start, cell) == 1 && motionFloor(cell) && !occupied[cell]
-                && !blocked[cell] && !adjacentSecret(start) && !adjacentSecret(cell) ? cell : -1;
+                && !blocked[cell] && (searched[start] || !adjacentSecret(start))
+                && (searched[cell] || !adjacentSecret(cell)) ? cell : -1;
+    }
+
+    // The current and next cells were just revalidated. Expanding native
+    // visited/FOV during travel is normal and need not restart the animation.
+    void consumeMotionStep() {
+        remaining--;
     }
 
     private boolean motionFloor(int cell) {

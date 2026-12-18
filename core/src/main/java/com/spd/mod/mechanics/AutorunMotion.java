@@ -11,7 +11,6 @@ public final class AutorunMotion extends TargetActTriggerBuff {
             return;
         }
         Hero hero = (Hero) target;
-        ModAutorun owner = ModAutorun.find(hero);
-        if (owner == null || !owner.continueMotion(hero)) detach();
+        if (!ModAutorun.onHeroAct(hero)) detach();
     }
 }

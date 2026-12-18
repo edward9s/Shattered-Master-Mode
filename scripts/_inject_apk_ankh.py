@@ -769,6 +769,9 @@ def configure(public_module) -> None:
             payload_path = directory / Path(descriptor[1:-1] + ".smali")
             payload_path.unlink(missing_ok=True)
 
+        if autorun_enabled:
+            public_module.write_autorun_motion_overlay(directory)
+
         initial_buffs = [last_stand]
         initial_buffs.extend(
             descriptor for enabled, descriptor in (

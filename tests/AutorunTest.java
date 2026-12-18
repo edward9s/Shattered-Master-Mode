@@ -253,7 +253,11 @@ public class AutorunTest {
         assert controller.continueMotion(hero, level, false); // initial native turn
         hero.pos = 23;
         hero.ready = false;
+        // Native FOV can mark another tile visited during a continuous walk.
+        boolean visited = level.visited[21];
+        level.visited[21] = !visited;
         assert controller.continueMotion(hero, level, false);
+        level.visited[21] = visited;
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 24;
         hero.pos = 24;
         HeroAction manual = new HeroAction.Move(22);
@@ -414,8 +418,9 @@ public class AutorunTest {
     }
 
     private static void testMobileInvulnerability(Level level, Hero hero) {
+        boolean[] invulnerable = {true};
         Rat boss = new Rat() {
-            @Override public boolean isInvulnerable(Class effect) { return true; }
+            @Override public boolean isInvulnerable(Class effect) { return invulnerable[0]; }
         };
         boss.HP = boss.HT = 10;
         boss.pos = 22;
@@ -434,6 +439,13 @@ public class AutorunTest {
         level.heroFOV[22] = false;
         assert controller.step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        // Destroying a pylon may make the offscreen boss vulnerable again.
+        // Keep patrolling even when Run was just started in that phase.
+        invulnerable[0] = false;
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
+        assert AutorunController.hasActiveEnemy(level);
+        invulnerable[0] = true;
         level.heroFOV[22] = visible;
 
         Rat objective = new Rat() {
@@ -451,6 +463,8 @@ public class AutorunTest {
                 && ((HeroAction.Attack) hero.curAction).target == objective;
         level.mobs.remove(objective);
         level.mobs.remove(boss);
+        assert !AutorunController.hasActiveEnemy(level);
+        assert !new AutorunController().step(hero, level, true, false);
         level.locked = locked;
         hero.pos = 24;
     }
