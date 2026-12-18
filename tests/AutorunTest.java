@@ -130,6 +130,49 @@ public class AutorunTest {
         level.passable[24] = true;
     }
 
+    private static void testLootPreparation(Level level, Hero hero) {
+        Bag pack = hero.belongings.backpack;
+        Item artifact = new com.shatteredpixel.shatteredpixeldungeon.items.artifacts.HornOfPlenty() {
+            @Override public Item identify(boolean byHero) { return super.identify(false); }
+        };
+        Item storedWand = new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning() {
+            @Override public Item identify(boolean byHero) { return super.identify(false); }
+        };
+        Item groundWand = new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfFireblast() {
+            @Override public Item identify(boolean byHero) { return super.identify(false); }
+        };
+        Item ordinary = new Item();
+        for (Item item : Arrays.asList(artifact, storedWand, groundWand, ordinary)) {
+            item.cursed = true;
+            item.levelKnown = item.cursedKnown = false;
+        }
+        pack.items.add(artifact);
+        pack.items.add(ordinary);
+        ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
+        pack.items.add(ankh);
+        ankh.storage().getStored().add(storedWand);
+        Heap heap = new Heap();
+        heap.pos = hero.pos;
+        heap.items.add(groundWand);
+        level.heaps.put(hero.pos, heap);
+
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false, false);
+        assert hero.curAction instanceof HeroAction.PickUp;
+        assert artifact.isIdentified() && !artifact.cursed;
+        assert storedWand.isIdentified() && !storedWand.cursed;
+        assert !groundWand.isIdentified() && groundWand.cursed;
+        assert !ordinary.isIdentified() && ordinary.cursed;
+
+        // Simulate successful native pickup before the next ready opportunity.
+        level.heaps.remove(hero.pos);
+        pack.items.add(groundWand);
+        controller.step(hero, level, false, false);
+        assert groundWand.isIdentified() && !groundWand.cursed;
+        assert !ordinary.isIdentified() && ordinary.cursed;
+        pack.items.clear();
+    }
+
     private static void testLootRescuePolicy(Level level, Hero hero) {
         Heap heap = new Heap();
         heap.pos = 22;
@@ -950,6 +993,7 @@ public class AutorunTest {
         for (int i = 22; i <= 26; i++) level.passable[i] = true;
         Gdx.app = (Application) Proxy.newProxyInstance(Application.class.getClassLoader(),
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
+        testLootPreparation(level, hero);
         testAffect(hero);
         testAvoidance(level, hero);
         testMobileInvulnerability(level, hero);

@@ -35,6 +35,7 @@ final class AutorunController implements Callback {
     private final Set<Item> rescueTried = Collections.newSetFromMap(new IdentityHashMap<Item, Boolean>());
     private Item pickup;
     private boolean retried;
+    private boolean lootChanged = true;
     private final AutorunKeys keys = new AutorunKeys();
     private final AutorunEquipment equipment = new AutorunEquipment();
     private final AutorunConsumables consumables = new AutorunConsumables();
@@ -81,6 +82,10 @@ final class AutorunController implements Callback {
             transitioning = false;
             GLog.w("Autorun stopped: native floor transition did not complete.");
             return false;
+        }
+        if (lootChanged && !hero.belongings.lostInventory()) {
+            lootChanged = false;
+            prepareLoot(hero);
         }
         boolean continuing = opponent == null && from >= 0 && hero.pos == next && path.hasRoute();
         path.prepare(hero);
@@ -194,6 +199,7 @@ final class AutorunController implements Callback {
         if (pickup != null && here != null && here.peek() == pickup) {
             if (!retried && AutorunInventory.makeRoom(hero, level, pickup)) {
                 retried = true;
+                lootChanged |= needsPreparation(pickup);
                 return submit(hero, new HeroAction.PickUp(hero.pos));
             }
             skipped.add(pickup);
@@ -644,6 +650,7 @@ final class AutorunController implements Callback {
 
         GLog.i("Autorun: using Loot as a last resort for blocked floor objectives.");
         storage.loot(hero);
+        lootChanged = true;
         // Keys picked by Loot bypass the ordinary pickup bookkeeping.
         keys.reset();
         java.util.Arrays.fill(deferred, false);
@@ -703,9 +710,28 @@ final class AutorunController implements Callback {
         return true;
     }
 
+    private static boolean needsPreparation(Item item) {
+        return (ModItemKind.is(item, ModItemKind.WAND)
+                || ModItemKind.is(item, "artifacts.Artifact"))
+                && (item.cursed || !item.isIdentified());
+    }
+
+    // Only prepare owned items, including specialty bags and Loot overflow.
+    // Native identification also reveals wand charges; never toggle a known
+    // item back to unidentified or spend an identification/cleansing scroll.
+    private static void prepareLoot(Hero hero) {
+        for (AutorunInventory.Entry entry : AutorunInventory.items(hero)) {
+            Item item = entry.item;
+            if (!needsPreparation(item)) continue;
+            item.cursed = false;
+            item.identify();
+        }
+    }
+
     private boolean collect(Hero hero, Level level, Heap heap) {
         if (heap.type == Heap.Type.HEAP) {
             pickup = heap.peek();
+            lootChanged |= needsPreparation(pickup);
             return submit(hero, new HeroAction.PickUp(hero.pos));
         }
         attempted = hero.pos;
