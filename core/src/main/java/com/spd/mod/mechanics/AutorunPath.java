@@ -176,6 +176,11 @@ final class AutorunPath {
 
     boolean blocked(int cell) { return blocked[cell]; }
 
+    void retryBlocked() {
+        Arrays.fill(blocked, false);
+        discardRoute();
+    }
+
     private int cellFlags(int cell) {
         return (level.passable[cell] ? 1 : 0) | (level.avoid[cell] ? 2 : 0)
                 | (level.pit[cell] ? 4 : 0) | (level.solid[cell] ? 8 : 0)
@@ -555,6 +560,55 @@ final class AutorunPath {
 
     boolean canFlash(int p) {
         return !occupied[p] && !blocked[p] && level.insideMap(p) && safe(p);
+    }
+
+    // Count immediate threats; never deliberately flash into a fixed
+    // sentry/immovable hazard. A partial retreat must strictly reduce risk.
+    private int retreatRisk(int p) {
+        if (!danger[p]) return 0;
+        if (fixedDanger[p]) return Integer.MAX_VALUE;
+        int risk = 0;
+        for (Mob threat : threats)
+            if (level.distance(p, threat.pos) == 1) risk++;
+        return Math.max(1, risk);
+    }
+
+    // On a sealed floor, flashing may bypass blocking mobs, but must remain
+    // in the known connected terrain. Do not cross walls, chasms or locks.
+    int retreatLanding(int start) {
+        if (level.locked) {
+            Arrays.fill(escapeFirst, -1);
+            escapeQueue[0] = start;
+            escapeFirst[start] = start;
+            int count = 1;
+            for (int i = 0; i < count; i++) {
+                int p = escapeQueue[i];
+                for (int offset : offsets) {
+                    int q = p + offset;
+                    if (q < 0 || q >= parent.length || escapeFirst[q] >= 0
+                            || level.distance(p, q) != 1 || !level.insideMap(q) || !known(q)
+                            || level.pit[q] || level.solid[q] || locked(q) || level.map[q] == LOCKED_EXIT
+                            || !(level.passable[q] || (trapped(q) && level.avoid[q]))) continue;
+                    escapeFirst[q] = start;
+                    escapeQueue[count++] = q;
+                }
+            }
+        }
+        int currentRisk = retreatRisk(start);
+        int best = -1, bestRisk = Integer.MAX_VALUE, bestDistance = Integer.MAX_VALUE;
+        for (int p = 0; p < parent.length; p++) {
+            if (p == start || (level.locked && escapeFirst[p] < 0)
+                    || !level.insideMap(p) || !known(p) || occupied[p] || blocked[p]
+                    || level.solid[p] || locked(p) || level.map[p] == LOCKED_EXIT || !baseSafe(p)) continue;
+            int risk = retreatRisk(p);
+            int d = level.distance(start, p);
+            if (risk < currentRisk && (risk < bestRisk || (risk == bestRisk && d < bestDistance))) {
+                best = p;
+                bestRisk = risk;
+                bestDistance = d;
+            }
+        }
+        return best;
     }
 
     // Only the native ModAutoAttack.flash path may land on a trap or chasm

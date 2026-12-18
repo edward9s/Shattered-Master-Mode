@@ -230,7 +230,8 @@ public class AutorunTest {
         Dungeon.gold = 20;
         assert shop.target(hero, path) == null;
         assert shop.pendingBag(hero, level);
-        assert !new AutorunController().step(hero, level, true, false);
+        assert new AutorunController().step(hero, level, true, false);
+        assert !(hero.curAction instanceof HeroAction.LvlTransition);
         level.heaps.remove(bag.pos);
         assert !shop.pendingBag(hero, level);
         assert shop.target(hero, path) == potion;
@@ -565,7 +566,6 @@ public class AutorunTest {
         invulnerable[0] = false;
         assert new AutorunController().step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
-        assert AutorunController.hasActiveEnemy(level);
         invulnerable[0] = true;
         level.heroFOV[22] = visible;
 
@@ -584,10 +584,96 @@ public class AutorunTest {
                 && ((HeroAction.Attack) hero.curAction).target == objective;
         level.mobs.remove(objective);
         level.mobs.remove(boss);
-        assert !AutorunController.hasActiveEnemy(level);
-        assert !new AutorunController().step(hero, level, true, false);
+        // A sealed floor remains playable even with no mob to target.
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 24;
         level.locked = locked;
         hero.pos = 24;
+    }
+
+    private static void testSurrounded(Level level, Hero hero) {
+        Rat left = new Rat() {
+            @Override public boolean isInvulnerable(Class effect) { return true; }
+        };
+        boolean[] shielded = {false};
+        Rat right = new Rat() {
+            @Override public boolean isInvulnerable(Class effect) { return shielded[0]; }
+        };
+        left.HP = left.HT = right.HP = right.HT = 10;
+        left.pos = 23;
+        right.pos = 25;
+        left.state = left.HUNTING;
+        right.state = right.HUNTING;
+        level.mobs.add(left);
+        level.mobs.add(right);
+        hero.pos = 24;
+        boolean locked = level.locked;
+        level.locked = true;
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction instanceof HeroAction.Attack
+                && ((HeroAction.Attack) hero.curAction).target == right;
+        // Repeated misses or zero damage do not switch off or defer combat.
+        for (int i = 0; i < 20; i++) {
+            assert controller.step(hero, level, true, false);
+            assert hero.curAction instanceof HeroAction.Attack
+                    && ((HeroAction.Attack) hero.curAction).target == right;
+        }
+        shielded[0] = true;
+        float cooldown = hero.cooldown();
+        assert controller.step(hero, level, true, false);
+        assert hero.curAction == null && hero.cooldown() > cooldown;
+
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        // Both exits from the current cell are occupied; a nearby flash can
+        // still leave one of the two threat ranges on this sealed floor.
+        assert controller.step(hero, level, true, false);
+        assert ability.flashed == 22 || ability.flashed == 26;
+        ability.detach();
+
+        // A disconnected but visible safe cell must not be selected on a
+        // sealed floor, even though it is a better landing than either end.
+        hero.pos = 24;
+        int isolated = 10;
+        boolean passable = level.passable[isolated];
+        boolean solid = level.solid[isolated];
+        int tile = level.map[isolated];
+        level.passable[isolated] = true;
+        level.solid[isolated] = false;
+        level.map[isolated] = Terrain.EMPTY;
+        AutorunPath path = new AutorunPath(level);
+        path.prepare(hero);
+        int landing = path.retreatLanding(hero.pos);
+        assert landing == 22 || landing == 26;
+        int beforeLeft = level.map[23], beforeRight = level.map[25];
+        level.map[23] = level.map[25] = Terrain.LOCKED_DOOR;
+        assert path.retreatLanding(hero.pos) == -1;
+        level.map[23] = beforeLeft;
+        level.map[25] = beforeRight;
+        level.passable[isolated] = passable;
+        level.solid[isolated] = solid;
+        level.map[isolated] = tile;
+        level.mobs.remove(left);
+        level.mobs.remove(right);
+        level.locked = locked;
+        hero.pos = 24;
+    }
+
+    private static void testRepeatedAttacks(Level level, Hero hero) {
+        Rat rat = new Rat();
+        rat.pos = 23;
+        rat.HP = rat.HT = 10;
+        rat.state = rat.HUNTING;
+        level.mobs.add(rat);
+        hero.pos = 24;
+        AutorunController controller = new AutorunController();
+        for (int i = 0; i < 30; i++) {
+            assert controller.step(hero, level, true, false);
+            assert hero.curAction instanceof HeroAction.Attack
+                    && ((HeroAction.Attack) hero.curAction).target == rat;
+        }
+        level.mobs.remove(rat);
     }
 
     private static void testTemporaryBlock(Level level, Hero hero) {
@@ -635,7 +721,9 @@ public class AutorunTest {
         rat.pos = 26;
         rat.state = rat.HUNTING;
         level.mobs.add(rat);
-        assert !new AutorunController().step(hero, level, true, false);
+        float cooldown = hero.cooldown();
+        assert new AutorunController().step(hero, level, true, false);
+        assert hero.curAction == null && hero.cooldown() > cooldown;
         Ability ability = new Ability();
         assert ability.attachTo(hero);
         assert new AutorunController().step(hero, level, false, false);
@@ -894,7 +982,8 @@ public class AutorunTest {
         chest.type = Heap.Type.HEAP;
         chest.items.clear();
         chest.items.add(new IronKey(2));
-        assert !new AutorunController().step(hero, level, true, false);
+        assert new AutorunController().step(hero, level, true, false);
+        assert !(hero.curAction instanceof HeroAction.LvlTransition);
         level.pit[26] = false;
         level.heaps.remove(26);
     }
@@ -1140,6 +1229,8 @@ public class AutorunTest {
         testLootPreparation(level, hero);
         testAvoidance(level, hero);
         testMobileInvulnerability(level, hero);
+        testSurrounded(level, hero);
+        testRepeatedAttacks(level, hero);
         testTemporaryBlock(level, hero);
         testFireCrossing(level, hero);
         testUnreachableEnemy(level, hero);
@@ -1265,8 +1356,12 @@ public class AutorunTest {
         assert hero.curAction instanceof HeroAction.PickUp;
         level.heaps.clear();
         level.map[22] = Terrain.EMPTY;
-        assert new AutorunController().step(hero, level, true, false);
+        AutorunController transition = new AutorunController();
+        assert transition.step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.LvlTransition;
+        // Native input becoming ready again on the same floor is a real
+        // transition refusal and still turns Run off.
+        assert !transition.step(hero, level, true, false);
         hero.pos = 24;
         Bag pack = hero.belongings.backpack;
         pack.items.add(new Amulet());

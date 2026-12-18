@@ -57,15 +57,16 @@ final class AutorunController implements Callback {
     private long started;
     private Mob opponent;
     private final HashMap<Mob, Integer> deferredEnemies = new HashMap<>();
+    private boolean retreatWaiting, hazardWaiting, transitionRejected;
+    private String obstruction;
     private ModAutorun.Attack remote;
     private int pursuit;
-    private int hp, misses;
 
     @Override public void call() { animating = false; }
 
     boolean step(Hero hero, Level level, boolean clear, boolean combo) {
-        boolean lockedEncounter = level.locked && hasActiveEnemy(level);
-        if (clear && !lockedEncounter) patrol = -1;
+        if (!level.locked && !clear) obstruction = null;
+        if (clear && !level.locked && obstruction == null) patrol = -1;
         if (animating) {
             if (System.nanoTime() - started < 3_000_000_000L) return true;
             GLog.w("Autorun stopped: attack animation interrupted.");
@@ -83,6 +84,7 @@ final class AutorunController implements Callback {
             GLog.w("Autorun stopped: native floor transition did not complete.");
             return false;
         }
+        transitionRejected = false;
         if (lootChanged && !hero.belongings.lostInventory()) {
             lootChanged = false;
             prepareLoot(hero);
@@ -99,6 +101,7 @@ final class AutorunController implements Callback {
         motionContinued = false;
         from = -1;
         if (!protect(hero, hero.pos)) return false;
+        if (!path.hazard(hero.pos) && !level.pit[hero.pos]) hazardWaiting = false;
         // On a locked floor, an attackable stationary objective may be the
         // only way to end a faster mobile foe's invulnerability. Once in
         // reach, allow ordinary combat rather than fleeing it forever.
@@ -106,9 +109,9 @@ final class AutorunController implements Callback {
         boolean fightObjective = level.locked && objective != null
                 && Char.hasProp(objective, Char.Property.IMMOVABLE)
                 && hero.canAttack(objective) && !path.hazard(hero.pos);
-        if (path.dangerous(hero.pos) && !fightObjective) {
+        boolean endangered = path.dangerous(hero.pos);
+        if (endangered && !fightObjective) {
             path.discardRoute();
-            opponent = null;
             path.allowTraps(false);
             path.allowBlobs(false);
             int escape = evade(hero, objective);
@@ -120,26 +123,24 @@ final class AutorunController implements Callback {
                 path.allowTraps(true);
                 escape = evade(hero, objective);
             }
-            if (escape >= 0) return walk(hero, escape);
-            if (flashRetreat(hero)) return true;
-            GLog.w("Autorun stopped: no safe retreat.");
-            return false;
-        }
-        Mob enemy;
-        while ((enemy = target(hero, level)) != null) {
-            if (enemy != opponent || enemy.HP != hp) misses = 0;
-            opponent = enemy;
-            hp = enemy.HP;
-            if (misses >= 12) {
-                GLog.w("Autorun stopped: attacks are not making progress.");
-                return false;
+            if (escape >= 0 && !hero.rooted) {
+                opponent = null;
+                retreatWaiting = false;
+                return walk(hero, escape);
             }
+            // Boxed in: combat below may clear an occupied escape route.
+            // Only try native attacks that can be made from this position.
+        }
+        if (!endangered) retreatWaiting = false;
+        Mob enemy;
+        while ((enemy = target(hero, level, endangered)) != null) {
+            opponent = enemy;
+            retreatWaiting = false;
             ModAutoAttack ability = combo ? ability(hero) : null;
             path.allowTraps(false);
             if (ability != null) {
                 int landing = ability.landing(enemy);
                 if (landing >= 0 && path.safe(landing) && protect(hero, landing)) {
-                    misses++;
                     animating = true;
                     started = System.nanoTime();
                     ability.strike(enemy, landing, this);
@@ -147,11 +148,9 @@ final class AutorunController implements Callback {
                 }
             }
             if (hero.canAttack(enemy)) {
-                misses++;
                 return submit(hero, new HeroAction.Attack(enemy));
             }
             if (!executableSentry(hero, enemy) && ranged.attack(hero, enemy)) {
-                misses++;
                 return true;
             }
             path.allowTraps(false);
@@ -173,6 +172,19 @@ final class AutorunController implements Callback {
             GLog.w("Autorun: deferring unreachable enemy at " + enemy.pos);
         }
         opponent = null;
+        if (endangered) {
+            if (flashRetreat(hero)) {
+                retreatWaiting = false;
+                return true;
+            }
+            if (!retreatWaiting) {
+                GLog.w("Autorun: no safe retreat or attack; waiting for an opening.");
+                retreatWaiting = true;
+            }
+            // Native time advances, allowing mobs, roots and hazards to
+            // change. Never spin on a render frame or keep stale blocked cells.
+            return waitTurn(hero);
+        }
 
         if (pursueAttack(hero, level, combo)) return true;
         if (enterUnlockedDoor(hero)) return true;
@@ -227,37 +239,37 @@ final class AutorunController implements Callback {
         path.allowTraps(false);
         path.allowBlobs(false);
         if (explore(hero, level, clear, returning)) return true;
+        if (transitionRejected) return false;
         if (path.hasBlobs()) {
             path.allowBlobs(true);
             if (explore(hero, level, clear, returning)) return true;
+            if (transitionRejected) return false;
         }
         if (path.hasTraps()) {
             path.allowBlobs(path.hasBlobs());
             path.allowTraps(true);
             if (explore(hero, level, clear, returning)) return true;
+            if (transitionRejected) return false;
         }
         if (!clear || level.locked || returning) {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (clear && !level.locked && returning && rescueLoot(hero, level, true)) return true;
-            if (!clear || lockedEncounter) return patrol(hero);
-            GLog.w(level.locked ? "Autorun stopped: floor remains locked."
-                    : "Autorun stopped: no usable route to the up stairs.");
-            return false;
+            if (level.locked) return retry(hero, "floor remains locked");
+            if (!clear) return patrol(hero);
+            return retry(hero, "no usable route to the up stairs");
         }
         if (pendingKey(level)) {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (rescueLoot(hero, level, false)) return true;
-            GLog.w("Autorun stopped: a floor key could not be collected.");
-            return false;
+            return retry(hero, "a floor key could not be collected");
         }
         if (shop.pendingBag(hero, level)) {
             if (returnFromFlash(hero, level)) return true;
             if (leaveHazard(hero)) return true;
             if (rescueLoot(hero, level, false)) return true;
-            GLog.w("Autorun stopped: a shop bag must be purchased before descending.");
-            return false;
+            return retry(hero, "a shop bag must be purchased before descending");
         }
         ModAutoAttack ability = ability(hero);
         // Prefer an ordinary exit route; do not return to a previous
@@ -266,22 +278,32 @@ final class AutorunController implements Callback {
         path.allowBlobs(false);
         path.scan(hero.pos);
         if (stairs(hero, level, false, ability)) return true;
+        if (transitionRejected) return false;
         if (path.hasBlobs()) {
             path.allowBlobs(true);
             path.scan(hero.pos);
             if (stairs(hero, level, false, ability)) return true;
+            if (transitionRejected) return false;
         }
         if (path.hasTraps()) {
             path.allowBlobs(path.hasBlobs());
             path.allowTraps(true);
             path.scan(hero.pos);
             if (stairs(hero, level, false, ability)) return true;
+            if (transitionRejected) return false;
         }
         if (returnFromFlash(hero, level)) return true;
         if (leaveHazard(hero)) return true;
         if (rescueLoot(hero, level, false)) return true;
-        GLog.w("Autorun stopped: no usable route to the down stairs.");
-        return false;
+        return retry(hero, "no usable route to the down stairs");
+    }
+
+    private boolean retry(Hero hero, String reason) {
+        if (!reason.equals(obstruction)) {
+            obstruction = reason;
+            GLog.i("Autorun: " + reason + "; continuing patrol and retrying.");
+        }
+        return patrol(hero);
     }
 
     private int evade(Hero hero, Mob objective) {
@@ -301,12 +323,23 @@ final class AutorunController implements Callback {
         path.scan(hero.pos);
         patrol = path.patrol(hero.pos, patrol);
         if (patrol >= 0 && !hero.rooted) return move(hero, patrol);
-        if (!path.safe(hero.pos)) {
-            GLog.w("Autorun stopped: no safe patrol or waiting cell.");
+        if ((path.hazard(hero.pos) || path.level.pit[hero.pos]) && !hazardWaiting) {
+            // No ordinary retreat is available; the current tile's native
+            // protection was already checked this turn.
+            hazardWaiting = true;
+            GLog.w("Autorun: no safe retreat from protected hazard; waiting.");
+        }
+        return waitTurn(hero);
+    }
+
+    private boolean waitTurn(Hero hero) {
+        // A protected trap/blob may be occupied while boxed in, but never
+        // deliberately wait on a chasm after native flight has expired.
+        if (path.level.pit[hero.pos] && !hero.flying) {
+            GLog.w("Autorun stopped: native hazard protection is unavailable.");
             return false;
         }
-        // Like Blast PD, advance a native turn if there is no meaningful
-        // safe route. This lets enemies move/spawn and temporary hazards expire.
+        path.retryBlocked();
         hero.curAction = null;
         hero.spendAndNext(Actor.TICK);
         return true;
@@ -386,7 +419,6 @@ final class AutorunController implements Callback {
                 if (!path.hazard(p) && path.canFlash(p) && protect(hero, p) && ability.flash(p)) return true;
             }
         }
-        GLog.w("Autorun stopped: no safe retreat from a protected hazard.");
         return false;
     }
 
@@ -486,16 +518,11 @@ final class AutorunController implements Callback {
     }
 
     private boolean flashRetreat(Hero hero) {
-        ModAutoAttack ability = path.level.locked ? null : ability(hero);
+        ModAutoAttack ability = ability(hero);
         if (ability == null) return false;
         path.allowTraps(false);
         path.allowBlobs(false);
-        int best = -1, distance = Integer.MAX_VALUE;
-        for (int cell = 0; cell < path.level.length(); cell++) {
-            if (cell == hero.pos || !path.canFlash(cell)) continue;
-            int d = path.level.distance(hero.pos, cell);
-            if (d < distance) { best = cell; distance = d; }
-        }
+        int best = path.retreatLanding(hero.pos);
         if (best < 0 || !ability.flash(best)) return false;
         path.discardRoute();
         path.surveyed[best] = true;
@@ -535,6 +562,7 @@ final class AutorunController implements Callback {
     private boolean explore(Hero hero, Level level, boolean clear, boolean returning) {
         path.scan(hero.pos);
         if (returning && !level.locked && stairs(hero, level, true, ability(hero))) return true;
+        if (transitionRejected) return false;
         if (path.searchHere(hero.pos)) {
             hero.search(true);
             return true;
@@ -835,7 +863,8 @@ final class AutorunController implements Callback {
         if (level.heaps.get(cell, null) != null || hero.rooted) return false;
         if (!hero.handle(cell) || !(floorAction(hero.curAction, up))) {
             hero.curAction = null;
-            GLog.w("Autorun: native stairs action was not a floor transition.");
+            transitionRejected = true;
+            GLog.w("Autorun stopped: native stairs action was not a floor transition.");
             return false;
         }
         transitioning = true;
@@ -844,18 +873,11 @@ final class AutorunController implements Callback {
         return true;
     }
 
-    // Presence is used only to keep a sealed encounter running. Targeting
-    // still requires native visibility; no hidden coordinates are followed.
-    static boolean hasActiveEnemy(Level level) {
-        for (Mob mob : level.mobs) {
-            if (mob.isAlive() && mob.alignment != Char.Alignment.ALLY
-                    && ((mob.alignment == Char.Alignment.ENEMY && !(mob instanceof NPC))
-                    || Char.hasProp(mob, Char.Property.BOSS))) return true;
-        }
-        return false;
+    private Mob target(Hero hero, Level level) {
+        return target(hero, level, false);
     }
 
-    private Mob target(Hero hero, Level level) {
+    private Mob target(Hero hero, Level level, boolean emergency) {
         Mob nearest = null;
         int distance = Integer.MAX_VALUE;
         for (Mob mob : level.mobs) {
@@ -864,8 +886,10 @@ final class AutorunController implements Callback {
             if ((!sentry && mob.alignment != Char.Alignment.ENEMY
                     && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
                     || (!sentry && mob instanceof NPC) || !mob.isAlive()
-                    || !level.heroFOV[mob.pos] || mob.invisible > 0 || (!sentry && !mimic && mob.state == mob.SLEEPING)
-                    || hero.isCharmedBy(mob) || cannotFight(hero, mob)) continue;
+                    || !level.heroFOV[mob.pos] || mob.invisible > 0
+                    || (!emergency && !sentry && !mimic && mob.state == mob.SLEEPING)
+                    || hero.isCharmedBy(mob) || (emergency && !hero.canAttack(mob))
+                    || (cannotFight(hero, mob) && !(emergency && forcedKillEnabled(hero)))) continue;
             Integer deferredCell = deferredEnemies.get(mob);
             if (deferredCell != null) {
                 if (deferredCell == mob.pos && !hero.canAttack(mob)) continue;
