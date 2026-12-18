@@ -1,4 +1,4 @@
-"""Exercise real Autorun equipment selection/equip on modern and legacy level ABIs."""
+"""Exercise real Autorun equipment selection/equip across native field and level ABIs."""
 import shutil
 import subprocess
 import tempfile
@@ -17,12 +17,12 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
         javac = [shutil.which("javac")] if shutil.which("javac") else [
             java, "-m", "jdk.compiler/com.sun.tools.javac.Main"
         ]
-        for variant in ("modern", "legacy", "missing"):
+        for variant in ("modern", "legacy", "missing", "protected_acc", "restricted", "missing_stats", "wrong_stats"):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
                 raw = "level" if variant == "legacy" else "stored"
-                accessor = f"public final int trueLevel() {{ return {raw}; }}" if variant == "modern" else ""
-                detach_seal = "public BrokenSeal detachSeal() { BrokenSeal old = seal; seal = null; return old; }" if variant == "modern" else ""
+                accessor = f"public final int trueLevel() {{ return {raw}; }}" if variant not in ("legacy", "missing") else ""
+                detach_seal = "public BrokenSeal detachSeal() { BrokenSeal old = seal; seal = null; return old; }" if variant not in ("legacy", "missing") else ""
                 sources = {
                     GAME + ".Dungeon": """
                         public class Dungeon {
@@ -72,6 +72,7 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                             /*DETACH_SEAL*/
                             public void affixSeal(BrokenSeal s) { seal = s; }
                             public void inscribe(Glyph g) { glyph = g; }
+                            public Glyph getGlyph() { return glyph; }
                             public boolean doEquip(Hero h) {
                                 if (h.belongings.armor != null) h.belongings.armor.collect(h.belongings.backpack);
                                 detachAll(h.belongings.backpack);
@@ -81,17 +82,27 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                         }
                     """,
                     GAME + ".items.armor.ClassArmor": "public class ClassArmor extends Armor {}",
-                    GAME + ".items.weapon.enchantments.Projecting": "public class Projecting {}",
-                    GAME + ".items.weapon.melee.MeleeWeapon": """
-                        public class MeleeWeapon extends KindOfWeapon {
-                            public Object enchantment;
-                            public float ACC = 1, DLY = 1;
+                    GAME + ".items.weapon.Weapon": """
+                        public class Weapon extends KindOfWeapon {
+                            public Enchantment enchantment;
+                            public float ACC = 1;
+                            public float DLY = 1;
                             public int RCH = 1;
                             public Augment augment = new Augment();
+                            public static class Enchantment {}
                             public static class Augment {
                                 public int damageFactor(int n) { return n; }
                                 public float delayFactor(float d) { return d; }
                             }
+                            public void stats(float accuracy, float delay, int reach) {
+                                ACC = accuracy; DLY = delay; RCH = reach;
+                            }
+                            public void enchant(Enchantment e) { enchantment = e; }
+                        }
+                    """,
+                    GAME + ".items.weapon.enchantments.Projecting": "public class Projecting extends Weapon.Enchantment {}",
+                    GAME + ".items.weapon.melee.MeleeWeapon": """
+                        public class MeleeWeapon extends Weapon {
                             public int min(int l) { return l + 1; }
                             public int max(int l) { return l * 2 + 3; }
                             public int STRReq(int l) { return Math.max(1, 10-l); }
@@ -202,6 +213,28 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                                 assert AutorunEquipment.levelsAvailable();
                                 assert AutorunEquipment.level(worn) == 0 && AutorunEquipment.level(weapon) == 3;
                                 assert AutorunEquipment.level(weak) == 0;
+                                if (args[0].equals("missing_stats") || args[0].equals("wrong_stats")) {
+                                    assert equipment.bestWeapon(h) == null;
+                                    assert equipment.bestArmor(h) == armor;
+                                    assert equipment.manage(h) && h.belongings.ring == ring;
+                                    assert equipment.manage(h) && h.belongings.misc == weak;
+                                    assert equipment.manage(h) && h.belongings.armor == armor;
+                                    assert !equipment.manage(h) && h.belongings.weapon == worn;
+                                    assert !AutorunEquipment.weaker(h, weapon) && AutorunEquipment.weaker(h, old);
+                                    assert GLog.warnings == 1;
+                                    return;
+                                }
+                                // Keep the original scoring formula, even if its raw fields
+                                // are inaccessible to the donor bytecode's direct accesses.
+                                double base = AutorunEquipment.weaponScore(weapon, 20);
+                                weapon.stats(2, 0.5f, 3);
+                                assert Math.abs(AutorunEquipment.weaponScore(weapon, 20)
+                                        / base - 3 * 4.3 / 3.6) < 0.000001;
+                                weapon.stats(1, 1, 1);
+                                weapon.enchant(new Projecting());
+                                assert Math.abs(AutorunEquipment.weaponScore(weapon, 20)
+                                        / base - 4.1 / 3.6) < 0.000001;
+                                weapon.enchant(null);
                                 assert equipment.bestWeapon(h) == weapon && equipment.bestArmor(h) == armor;
                                 assert equipment.manage(h) && h.belongings.ring == ring;
                                 assert equipment.manage(h) && h.belongings.misc == weak;
@@ -213,6 +246,19 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                                 h.belongings.backpack.items.add(wealth);
                                 assert equipment.manage(h) && h.belongings.misc == wealth;
                                 assert h.belongings.backpack.contains(weak);
+                                if (args[0].equals("restricted")) {
+                                    // Exercise private glyph reads during real seal transfer.
+                                    BrokenSeal seal = new BrokenSeal();
+                                    armor.affixSeal(seal);
+                                    Armor stronger = new Armor();
+                                    stronger.level(5);
+                                    Armor.Glyph glyph = new Armor.Glyph();
+                                    stronger.inscribe(glyph);
+                                    h.belongings.backpack.items.add(stronger);
+                                    assert equipment.manage(h);
+                                    assert h.belongings.armor == stronger && stronger.checkSeal() == seal;
+                                    assert armor.checkSeal() == null && stronger.getGlyph() == glyph;
+                                }
                                 if (args[0].equals("legacy")) {
                                     armor.affixSeal(new BrokenSeal());
                                     Armor stronger = new Armor();
@@ -228,7 +274,7 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                 imports = "import java.util.*;\n" + "\n".join(
                     f"import {GAME}.{package}.*;" for package in (
                         "actors.hero", "items", "items.bags", "items.armor", "items.rings",
-                        "items.weapon.melee", "items.weapon.enchantments",
+                        "items.weapon", "items.weapon.melee", "items.weapon.enchantments",
                     )
                 )
                 files = []
@@ -240,6 +286,27 @@ class AutorunEquipmentAbiTest(unittest.TestCase):
                 actual = ROOT / "core/src/main/java/com/spd/mod/mechanics"
                 files.extend(actual / f for f in ("AutorunEquipment.java", "AutorunRing.java", "ModItemKind.java"))
                 subprocess.run([*javac, "-d", work, *files], check=True)
+                if variant in ("protected_acc", "restricted", "missing_stats", "wrong_stats"):
+                    # Compile the real payload against public donor members,
+                    # then replace only the host classes, as APK injection does.
+                    weapon = work / (GAME.replace(".", "/") + "/items/weapon/Weapon.java")
+                    armor = work / (GAME.replace(".", "/") + "/items/armor/Armor.java")
+                    source = weapon.read_text()
+                    if variant == "protected_acc":
+                        source = source.replace("public float ACC", "protected float ACC")
+                    elif variant == "restricted":
+                        source = (source.replace("public float ACC", "protected float ACC")
+                                  .replace("public float DLY", "private float DLY")
+                                  .replace("public int RCH", "int RCH")
+                                  .replace("public Augment augment", "private Augment augment")
+                                  .replace("public Enchantment enchantment", "protected Enchantment enchantment"))
+                        armor.write_text(armor.read_text().replace("public Glyph glyph", "private Glyph glyph"))
+                    elif variant == "missing_stats":
+                        source = source.replace("ACC", "otherAccuracy")
+                    else:
+                        source = source.replace("public float ACC", "public double ACC")
+                    weapon.write_text(source)
+                    subprocess.run([*javac, "-cp", work, "-d", work, weapon, armor], check=True)
                 subprocess.run([java, "-ea", "-Xverify:all", "-cp", work,
                                 MOD + ".EquipmentFixture", variant], check=True, timeout=20)
 

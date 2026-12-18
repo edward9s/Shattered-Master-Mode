@@ -8,6 +8,7 @@ import com.shatteredpixel.shatteredpixeldungeon.items.KindOfWeapon;
 import com.shatteredpixel.shatteredpixeldungeon.items.armor.Armor;
 import com.shatteredpixel.shatteredpixeldungeon.items.armor.ClassArmor;
 import com.shatteredpixel.shatteredpixeldungeon.items.rings.RingOfForce;
+import com.shatteredpixel.shatteredpixeldungeon.items.weapon.Weapon;
 import com.shatteredpixel.shatteredpixeldungeon.items.weapon.enchantments.Projecting;
 import com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MagesStaff;
 import com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MeleeWeapon;
@@ -25,6 +26,49 @@ final class AutorunEquipment {
     // Item.level() is virtual and can include curse infusion or other bonuses.
     private static final Field RAW_LEVEL = TRUE_LEVEL == null ? rawLevelField() : null;
     private static final Method DETACH_SEAL = method(Armor.class, "detachSeal", BrokenSeal.class);
+
+    // The same native fields may be public, protected or private in different
+    // SPD hosts. Resolve their exact instance types once instead of emitting
+    // direct member accesses which can fail after binary injection.
+    private static final Field ACCURACY = field(MeleeWeapon.class, "ACC", float.class);
+    private static final Field DELAY = field(MeleeWeapon.class, "DLY", float.class);
+    private static final Field REACH = field(MeleeWeapon.class, "RCH", int.class);
+    private static final Field AUGMENT = field(MeleeWeapon.class, "augment", Weapon.Augment.class);
+    private static final Field ENCHANTMENT = field(MeleeWeapon.class, "enchantment", Weapon.Enchantment.class);
+    private static final Field GLYPH = field(Armor.class, "glyph", Armor.Glyph.class);
+
+    private static Field field(Class<?> owner, String name, Class<?> type) {
+        for (Class<?> c = owner; c != null; c = c.getSuperclass()) {
+            try {
+                Field field = c.getDeclaredField(name);
+                if (field.getType() != type || Modifier.isStatic(field.getModifiers())) return null;
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException e) {
+                // The declaration may belong to a parent class.
+            } catch (SecurityException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Object read(Field field, Item item) {
+        try {
+            return field.get(item);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read native equipment field " + field.getName(), e);
+        }
+    }
+
+    private static boolean weaponsAvailable() {
+        return ACCURACY != null && DELAY != null && REACH != null
+                && AUGMENT != null && ENCHANTMENT != null;
+    }
+
+    private static Armor.Glyph glyph(Armor armor) {
+        return (Armor.Glyph) read(GLYPH, armor);
+    }
 
     private static Method method(Class<?> owner, String name, Class<?> result) {
         try {
@@ -70,7 +114,7 @@ final class AutorunEquipment {
 
     private final HashSet<Item> rejected = new HashSet<>();
     private final AutorunRing rings = new AutorunRing();
-    private boolean warnedLevels;
+    private boolean warnedLevels, warnedWeapons, warnedGlyph;
 
     boolean manage(Hero hero) {
         if (hero.belongings.lostInventory()) return false;
@@ -80,6 +124,14 @@ final class AutorunEquipment {
                 GLog.w("Autorun: actual item level unavailable; automatic equipment disabled.");
             }
             return false;
+        }
+        if (!weaponsAvailable() && !warnedWeapons) {
+            warnedWeapons = true;
+            GLog.w("Autorun: native weapon stats unavailable; weapon comparison and sale disabled.");
+        }
+        if (GLYPH == null && !warnedGlyph) {
+            warnedGlyph = true;
+            GLog.w("Autorun: native armor glyph unavailable; seal transfer and armor sale disabled.");
         }
         if (rings.manage(hero)) return true;
         MeleeWeapon weapon = bestWeapon(hero);
@@ -101,7 +153,7 @@ final class AutorunEquipment {
     }
 
     MeleeWeapon bestWeapon(Hero hero) {
-        if (!levelsAvailable()) return null;
+        if (!levelsAvailable() || !weaponsAvailable()) return null;
         KindOfWeapon current = hero.belongings.weapon();
         if (current != null && (!(current instanceof MeleeWeapon) || current.cursed
                 || ((MeleeWeapon) current).hasCurseEnchant())) return null;
@@ -131,16 +183,19 @@ final class AutorunEquipment {
     }
 
     static double weaponScore(MeleeWeapon weapon, int strength) {
+        if (!weaponsAvailable()) throw new IllegalStateException("Native weapon stats unavailable");
         int level = level(weapon);
-        double damage = (weapon.augment.damageFactor(weapon.min(level))
-                + weapon.augment.damageFactor(weapon.max(level))) / 2.0
+        Weapon.Augment augment = (Weapon.Augment) read(AUGMENT, weapon);
+        double damage = (augment.damageFactor(weapon.min(level))
+                + augment.damageFactor(weapon.max(level))) / 2.0
                 + Math.max(0, strength - weapon.STRReq(level)) * 0.5;
-        double accuracy = weapon.ACC;
+        double accuracy = (Float) read(ACCURACY, weapon);
         double hit = accuracy <= 1 ? accuracy / 2 : 1 - 0.5 / accuracy;
-        int reach = Math.max(1, weapon.RCH) + (weapon.enchantment instanceof Projecting ? 1 : 0);
+        int reach = Math.max(1, (Integer) read(REACH, weapon))
+                + (read(ENCHANTMENT, weapon) instanceof Projecting ? 1 : 0);
         double turns = 0.5 * 3 + 0.3 * (2 + Math.min(reach, 2))
                 + 0.2 * (5 + Math.min(reach, 3));
-        double delay = weapon.augment.delayFactor(weapon.DLY);
+        double delay = augment.delayFactor((Float) read(DELAY, weapon));
         if (delay <= 0 || accuracy <= 0) return -1;
         return damage * hit * turns / delay;
     }
@@ -152,7 +207,7 @@ final class AutorunEquipment {
                 || current instanceof ClassArmor)) return null;
         BrokenSeal seal = current == null ? null : current.checkSeal();
         int strength = hero.STR();
-        if (seal != null && DETACH_SEAL == null) return null;
+        if (seal != null && (DETACH_SEAL == null || GLYPH == null)) return null;
         int score = current == null ? -1 : armorScore(current, level(current));
         Armor best = null;
         for (Item item : hero.belongings) {
@@ -178,13 +233,14 @@ final class AutorunEquipment {
                 || item.isEquipped(hero) || Dungeon.quickslot.contains(item)) return false;
         int strength = hero.STR();
         if (item instanceof MeleeWeapon) {
+            if (!weaponsAvailable()) return false;
             if (item instanceof MagesStaff || "CHAMPION".equals(((Enum<?>) hero.subClass).name())) return false;
             for (Item held : hero.belongings)
                 if (held instanceof RingOfForce && held.isEquipped(hero)) return false;
             KindOfWeapon current = hero.belongings.weapon();
             if (!(current instanceof MeleeWeapon) || current.cursed) return false;
             MeleeWeapon spare = (MeleeWeapon) item, worn = (MeleeWeapon) current;
-            return spare.enchantment == null && !worn.hasCurseEnchant()
+            return read(ENCHANTMENT, spare) == null && !worn.hasCurseEnchant()
                     && level(spare) <= level(worn)
                     && spare.STRReq(level(spare)) <= strength
                     && worn.STRReq(level(worn)) <= strength
@@ -192,9 +248,10 @@ final class AutorunEquipment {
                     && weaponScore(spare, strength) < weaponScore(worn, strength);
         }
         if (item instanceof Armor && !(item instanceof ClassArmor)) {
+            if (GLYPH == null) return false;
             Armor spare = (Armor) item, worn = hero.belongings.armor();
             return worn != null && !worn.cursed && !worn.hasCurseGlyph()
-                    && spare.glyph == null && spare.checkSeal() == null
+                    && glyph(spare) == null && spare.checkSeal() == null
                     && level(spare) <= level(worn)
                     && spare.STRReq(level(spare)) <= strength
                     && worn.STRReq(level(worn)) <= strength
@@ -212,10 +269,10 @@ final class AutorunEquipment {
     private static boolean equipArmor(Hero hero, Armor current, Armor next) {
         BrokenSeal seal = current == null ? null : current.checkSeal();
         if (seal == null) return next.doEquip(hero);
-        if (DETACH_SEAL == null) return false;
+        if (DETACH_SEAL == null || GLYPH == null) return false;
         Armor.Glyph sealGlyph = seal.getGlyph();
-        Armor.Glyph oldGlyph = current.glyph;
-        Armor.Glyph nextGlyph = next.glyph;
+        Armor.Glyph oldGlyph = glyph(current);
+        Armor.Glyph nextGlyph = glyph(next);
         boolean conflict = oldGlyph != null && nextGlyph != null
                 && oldGlyph.getClass() != nextGlyph.getClass();
         if (conflict) seal.setGlyph(null);
@@ -223,7 +280,7 @@ final class AutorunEquipment {
         next.affixSeal(seal);
         if (conflict) {
             next.inscribe(nextGlyph);
-            if (current.glyph != oldGlyph || next.glyph != nextGlyph) {
+            if (glyph(current) != oldGlyph || glyph(next) != nextGlyph) {
                 throw new IllegalStateException("Conflicting armor glyph was overwritten");
             }
         }
