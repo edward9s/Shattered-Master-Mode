@@ -711,20 +711,25 @@ final class AutorunController implements Callback {
     }
 
     private static boolean needsPreparation(Item item) {
-        return (ModItemKind.is(item, ModItemKind.WAND)
-                || ModItemKind.is(item, "artifacts.Artifact"))
+        if (ModItemKind.is(item, ModItemKind.WAND)) return item.cursed;
+        return ModItemKind.is(item, "artifacts.Artifact")
                 && (item.cursed || !item.isIdentified());
     }
 
     // Only prepare owned items, including specialty bags and Loot overflow.
-    // Native identification also reveals wand charges; never toggle a known
-    // item back to unidentified or spend an identification/cleansing scroll.
+    // Artifacts are identified and cleansed; wands are only cleansed.
+    // Preserve wand level and charge knowledge, and spend no scrolls.
     private static void prepareLoot(Hero hero) {
         for (AutorunInventory.Entry entry : AutorunInventory.items(hero)) {
             Item item = entry.item;
             if (!needsPreparation(item)) continue;
             item.cursed = false;
-            item.identify();
+            if (ModItemKind.is(item, ModItemKind.WAND)) {
+                item.cursedKnown = true;
+                Item.updateQuickslot();
+            } else {
+                item.identify();
+            }
         }
     }
 

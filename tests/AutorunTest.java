@@ -141,12 +141,15 @@ public class AutorunTest {
         Item groundWand = new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfFireblast() {
             @Override public Item identify(boolean byHero) { return super.identify(false); }
         };
+        Item cleanWand = new com.shatteredpixel.shatteredpixeldungeon.items.wands.WandOfLightning();
+        cleanWand.cursed = cleanWand.levelKnown = cleanWand.cursedKnown = false;
         Item ordinary = new Item();
         for (Item item : Arrays.asList(artifact, storedWand, groundWand, ordinary)) {
             item.cursed = true;
             item.levelKnown = item.cursedKnown = false;
         }
         pack.items.add(artifact);
+        pack.items.add(cleanWand);
         pack.items.add(ordinary);
         ModAnkh ankh = new ModAnkh() { @Override public void reset() {} };
         pack.items.add(ankh);
@@ -160,7 +163,9 @@ public class AutorunTest {
         assert controller.step(hero, level, false, false);
         assert hero.curAction instanceof HeroAction.PickUp;
         assert artifact.isIdentified() && !artifact.cursed;
-        assert storedWand.isIdentified() && !storedWand.cursed;
+        assert !storedWand.isIdentified() && !storedWand.cursed && storedWand.cursedKnown;
+        assert !storedWand.levelKnown;
+        assert !cleanWand.levelKnown && !cleanWand.cursedKnown && !cleanWand.cursed;
         assert !groundWand.isIdentified() && groundWand.cursed;
         assert !ordinary.isIdentified() && ordinary.cursed;
 
@@ -168,7 +173,8 @@ public class AutorunTest {
         level.heaps.remove(hero.pos);
         pack.items.add(groundWand);
         controller.step(hero, level, false, false);
-        assert groundWand.isIdentified() && !groundWand.cursed;
+        assert !groundWand.isIdentified() && !groundWand.cursed && groundWand.cursedKnown;
+        assert !groundWand.levelKnown;
         assert !ordinary.isIdentified() && ordinary.cursed;
         pack.items.clear();
     }
