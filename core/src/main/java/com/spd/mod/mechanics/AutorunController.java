@@ -105,6 +105,7 @@ final class AutorunController implements Callback {
         // On a locked floor, an attackable stationary objective may be the
         // only way to end a faster mobile foe's invulnerability. Once in
         // reach, allow ordinary combat rather than fleeing it forever.
+        boolean warned = path.warned(hero.pos);
         Mob objective = path.mobileDanger(hero.pos) ? target(hero, level) : null;
         boolean fightObjective = level.locked && objective != null
                 && Char.hasProp(objective, Char.Property.IMMOVABLE)
@@ -127,6 +128,13 @@ final class AutorunController implements Callback {
                 opponent = null;
                 retreatWaiting = false;
                 return walk(hero, escape);
+            }
+            // A warning can resolve on the next turn. If walking cannot
+            // leave its area, flash before trying ordinary combat.
+            if (warned && flashRetreat(hero)) {
+                opponent = null;
+                retreatWaiting = false;
+                return true;
             }
             // Boxed in: combat below may clear an occupied escape route.
             // Only try native attacks that can be made from this position.
@@ -173,7 +181,7 @@ final class AutorunController implements Callback {
         }
         opponent = null;
         if (endangered) {
-            if (flashRetreat(hero)) {
+            if (!warned && flashRetreat(hero)) {
                 retreatWaiting = false;
                 return true;
             }
@@ -307,6 +315,7 @@ final class AutorunController implements Callback {
     }
 
     private int evade(Hero hero, Mob objective) {
+        if (path.warned(hero.pos)) return path.warningEscape(hero.pos);
         if (path.mobileDanger(hero.pos)) {
             int step = path.evade(hero.pos, objective);
             if (step >= 0) return step;
@@ -351,7 +360,19 @@ final class AutorunController implements Callback {
         HeroAction.Move previous = motion;
         if (previous == null || hero.curAction != previous || path == null || path.level != level
                 || transitioning || hero.rooted || hero.paralysed > 0 || hero.resting) return false;
-        if (hero.pos == from) return true; // first native turn of the submitted move
+        if (hero.pos == from) {
+            // A new native warning can arrive between render submission
+            // and the first actor turn. Cancel only this owned Move.
+            if (path.newlyWarned(next)) {
+                hero.curAction = null;
+                motion = null;
+                from = next = -1;
+                motionContinued = false;
+                path.discardRoute();
+                return false;
+            }
+            return true;
+        }
         if (hero.pos != next || hero.ready || !path.hasRoute() || opponent != null
                 || remote != null || clear != routeClear || level.locked != routeLocked
                 || (clear && hero.belongings.getItem(Amulet.class) != null) != routeReturning)
@@ -995,7 +1016,7 @@ final class AutorunController implements Callback {
         next = cell;
         motionContinued = false;
         motion = new HeroAction.Move(next);
-        if (path.hasRoute() && opponent == null) {
+        if ((path.hasRoute() && opponent == null) || AutorunWarnings.available()) {
             ModAutorun owner = ModAutorun.find(hero);
             if (owner != null) owner.installMotion(hero, this);
         }

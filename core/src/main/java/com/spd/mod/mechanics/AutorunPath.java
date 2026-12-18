@@ -43,7 +43,7 @@ final class AutorunPath {
     private boolean wasRooted;
     private int progress, lastPosition = -1;
     private final boolean[] occupied;
-    private final boolean[] danger, fixedDanger, searched;
+    private final boolean[] danger, fixedDanger, warned, searched;
     private final int[] escapeQueue, escapeFirst;
     private int evadeGoal = -1;
     private final ArrayList<Mob> threats = new ArrayList<>();
@@ -92,6 +92,7 @@ final class AutorunPath {
         occupied = new boolean[n];
         danger = new boolean[n];
         fixedDanger = new boolean[n];
+        warned = new boolean[n];
         searched = new boolean[n];
         escapeQueue = new int[n];
         escapeFirst = new int[n];
@@ -111,6 +112,10 @@ final class AutorunPath {
         }
         Arrays.fill(danger, false);
         Arrays.fill(fixedDanger, false);
+        AutorunWarnings.read(warned);
+        for (int p = 0; p < warned.length; p++) {
+            if (warned[p]) danger[p] = fixedDanger[p] = true;
+        }
         Arrays.fill(occupied, false);
         threats.clear();
         for (Blob blob : level.blobs.values()) {
@@ -255,6 +260,27 @@ final class AutorunPath {
     }
 
     boolean dangerous(int p) { return danger[p]; }
+    boolean warned(int p) { return warned[p]; }
+
+    // Recheck a submitted but not yet executed adjacent Move. Do not scan
+    // native mobs or mutate the other path state merely to refresh warnings.
+    boolean newlyWarned(int p) {
+        if (!AutorunWarnings.available()) return false;
+        AutorunWarnings.read(warned);
+        return warned[p];
+    }
+
+    // A telegraph can resolve on the very next native turn. Prioritize
+    // leaving its entire marked area in one move, not a multi-step route
+    // whose first tile is still threatened.
+    int warningEscape(int start) {
+        for (int offset : offsets) {
+            int q = start + offset;
+            if (q >= 0 && q < danger.length && level.distance(start, q) == 1
+                    && !blocked[q] && !occupied[q] && !level.solid[q] && !locked(q) && safe(q)) return q;
+        }
+        return -1;
+    }
     void discardRoute() { remaining = 0; }
 
     boolean mobileDanger(int cell) {
@@ -336,7 +362,7 @@ final class AutorunPath {
                 int q = p + offset;
                 if (q < 0 || q >= danger.length || escapeFirst[q] >= 0
                         || level.distance(p, q) != 1 || !known(q) || occupied[q]
-                        || blocked[q] || !baseSafe(q)) continue;
+                        || blocked[q] || warned[q] || !baseSafe(q)) continue;
                 boolean closer = false;
                 for (Mob threat : threats) {
                     if (level.distance(q, threat.pos) < level.distance(p, threat.pos)) {
