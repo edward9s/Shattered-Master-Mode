@@ -201,6 +201,11 @@ public class ModInstantKill extends Buff {
 
     // Force Hit is independently optional in minimal injection. Resolve its
     // public capability without introducing a mandatory payload dependency.
+    public static boolean forcedKillEnabled(Char attacker) {
+        ModInstantKill buff = find(attacker);
+        return buff != null && buff.instantKillEnabled() && forceHitEnabled(attacker);
+    }
+
     private static synchronized boolean forceHitEnabled(Char attacker) {
         if (attacker == null) return false;
         if (!forceHitResolved) {

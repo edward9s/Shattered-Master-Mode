@@ -150,7 +150,7 @@ final class AutorunController implements Callback {
                 misses++;
                 return submit(hero, new HeroAction.Attack(enemy));
             }
-            if (ranged.attack(hero, enemy)) {
+            if (!executableSentry(hero, enemy) && ranged.attack(hero, enemy)) {
                 misses++;
                 return true;
             }
@@ -773,10 +773,11 @@ final class AutorunController implements Callback {
         int distance = Integer.MAX_VALUE;
         for (Mob mob : level.mobs) {
             boolean mimic = mimic(mob);
-            if ((mob.alignment != Char.Alignment.ENEMY
+            boolean sentry = executableSentry(hero, mob);
+            if ((!sentry && mob.alignment != Char.Alignment.ENEMY
                     && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
-                    || mob instanceof NPC || !mob.isAlive()
-                    || !level.heroFOV[mob.pos] || mob.invisible > 0 || (!mimic && mob.state == mob.SLEEPING)
+                    || (!sentry && mob instanceof NPC) || !mob.isAlive()
+                    || !level.heroFOV[mob.pos] || mob.invisible > 0 || (!sentry && !mimic && mob.state == mob.SLEEPING)
                     || hero.isCharmedBy(mob) || cannotFight(hero, mob)) continue;
             Integer deferredCell = deferredEnemies.get(mob);
             if (deferredCell != null) {
@@ -800,9 +801,61 @@ final class AutorunController implements Callback {
         return false;
     }
 
+    private static boolean executionResolved;
+    private static java.lang.reflect.Method executionEnabled;
+
+    // Neutral NPCs are normally never targets. Recognize only the two
+    // known hostile sentry families, without linking fork-specific classes.
+    static boolean executableSentry(Hero hero, Mob mob) {
+        if (mob.alignment == Char.Alignment.ALLY || !(mob instanceof NPC)
+                || !Char.hasProp(mob, Char.Property.IMMOVABLE)) return false;
+        String name = Mob.class.getName();
+        int split = name.lastIndexOf(".actors.mobs.");
+        if (split < 0) return false;
+        String base = name.substring(0, split);
+        boolean sentry = false;
+        for (Class<?> type = mob.getClass(); type != null; type = type.getSuperclass()) {
+            String n = type.getName();
+            if (n.equals(base + ".actors.mobs.npcs.VaultSentry")
+                    || n.equals(base + ".levels.rooms.special.SentryRoom$Sentry")) {
+                sentry = true;
+                break;
+            }
+        }
+        return sentry && forcedKillEnabled(hero);
+    }
+
+    private static synchronized boolean forcedKillEnabled(Hero hero) {
+        if (!executionResolved) {
+            executionResolved = true;
+            try {
+                String name = AutorunController.class.getName();
+                Class<?> type = Class.forName(name.substring(0, name.lastIndexOf('.') + 1)
+                        + "ModInstantKill", false, AutorunController.class.getClassLoader());
+                java.lang.reflect.Method method = type.getMethod("forcedKillEnabled", Char.class);
+                if (method.getReturnType() != boolean.class
+                        || !java.lang.reflect.Modifier.isStatic(method.getModifiers()))
+                    throw new NoSuchMethodException("forcedKillEnabled");
+                executionEnabled = method;
+            } catch (ClassNotFoundException absent) {
+                // Instant Kill is independently optional.
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                GLog.w("Autorun execution capability unavailable: " + e);
+            }
+        }
+        if (executionEnabled == null) return false;
+        try {
+            return Boolean.TRUE.equals(executionEnabled.invoke(null, hero));
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            executionEnabled = null;
+            GLog.w("Autorun execution capability disabled: " + e);
+            return false;
+        }
+    }
+
     static boolean cannotFight(Hero hero, Mob mob) {
-        return mob.isInvulnerable(hero.getClass())
-                || mob.defenseSkill(hero) >= Char.INFINITE_EVASION;
+        return !executableSentry(hero, mob) && (mob.isInvulnerable(hero.getClass())
+                || mob.defenseSkill(hero) >= Char.INFINITE_EVASION);
     }
 
     private boolean move(Hero hero, int goal) {

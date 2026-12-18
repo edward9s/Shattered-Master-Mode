@@ -151,3 +151,5 @@ Shattered-Master-Mode is built on [Shattered Pixel Dungeon](https://github.com/0
 
 Thanks also to the authors and contributors of other Shattered Pixel Dungeon-derived projects. Their ideas, experiments, fixes, and shared work have helped the wider SPD modding ecosystem.
 
+
+- Autorun targets visible red and blue sentries when both Instant Kill and Force Hit are enabled, using native melee attacks. Other neutral NPCs and invulnerable bosses retain their existing behavior; missing optional combat buffs preserve normal avoidance.
