@@ -100,10 +100,14 @@ public class ModAutorun extends Buff {
     public void toggleCombo() { combo = !combo; }
 
     public void toggleRun() {
+        RunTag current = tag;
+        if (current != null) {
+            current.motionAllowed = false;
+            current.controller = null;
+        }
         run = !run;
         takeAttack();
         if (target != null) BuffIndicator.refreshHero();
-        if (tag != null) tag.controller = null;
     }
 
     public void toggleClear() {
@@ -112,7 +116,11 @@ public class ModAutorun extends Buff {
     }
 
     public void openInfo() {
-        if (find(target) == this) GameScene.show(new WndAutorunInfo(this));
+        if (find(target) == this) {
+            RunTag current = tag;
+            if (current != null) current.motionAllowed = false;
+            GameScene.show(new WndAutorunInfo(this));
+        }
     }
 
     @Override public void storeInBundle(Bundle bundle) {
@@ -204,14 +212,9 @@ public class ModAutorun extends Buff {
     boolean continueMotion(Hero hero) {
         RunTag current = tag;
         if (!run || target != hero || hero != Dungeon.hero || current == null
-                || current.parent != Game.scene() || !(Game.scene() instanceof GameScene)
+                || current.scene != Game.scene() || !current.motionAllowed
                 || hero.sprite == null || hero.sprite.isMoving
-                || !hero.isAlive() || GameScene.interfaceBlockingHero() || hasAttack()) return false;
-        try {
-            if (!MapInput.normal()) return false;
-        } catch (IllegalAccessException e) {
-            return false;
-        }
+                || !hero.isAlive() || hasAttack()) return false;
         AutorunController controller = current.controller;
         return controller != null && controller.continueMotion(hero, Dungeon.level, clear);
     }
@@ -251,6 +254,10 @@ public class ModAutorun extends Buff {
     private final class RunTag extends Tag {
         private final ColorBlock[] play = new ColorBlock[5];
         private final ColorBlock[] pause = new ColorBlock[2];
+        private final Object scene = Game.scene();
+        // Publish UI state from the render update; Hero.act must not inspect
+        // the scene member list or CellSelector from the actor thread.
+        private volatile boolean motionAllowed;
         private volatile AutorunController controller;
         private int shownColor = -1;
 
@@ -284,6 +291,7 @@ public class ModAutorun extends Buff {
         @Override public void update() {
             Hero hero = Dungeon.hero;
             if (target != hero || hero == null || parent != Game.scene() || tag != this) {
+                motionAllowed = false;
                 ModRuntimeTagStack.unregister(this);
                 killAndErase();
                 return;
@@ -297,13 +305,23 @@ public class ModAutorun extends Buff {
             for (ColorBlock bar : play) bar.visible = !run;
             for (ColorBlock bar : pause) bar.visible = run;
             super.update();
-            if (ModRuntimeTagStack.hasOpenWindow()) return;
+            if (ModRuntimeTagStack.hasOpenWindow()) {
+                motionAllowed = false;
+                return;
+            }
             ModRuntimeTagStack.givePointerPriority(this);
-            if (!run || !hero.ready || hero.curAction != null || !hero.isAlive()
-                    || Dungeon.level == null || GameScene.interfaceBlockingHero()) return;
+            if (!run || !hero.isAlive() || Dungeon.level == null
+                    || GameScene.interfaceBlockingHero()) {
+                motionAllowed = false;
+                return;
+            }
             try {
-                if (!MapInput.ready()) return;
+                // Also refresh while the hero is moving or not ready. Only
+                // starting a new action needs the selector to be enabled.
+                motionAllowed = MapInput.normal();
+                if (!motionAllowed || !hero.ready || hero.curAction != null || !MapInput.ready()) return;
             } catch (IllegalAccessException e) {
+                motionAllowed = false;
                 toggleRun();
                 GLog.w("Autorun stopped: cannot verify map input.");
                 return;
@@ -313,6 +331,7 @@ public class ModAutorun extends Buff {
         }
 
         @Override public void destroy() {
+            motionAllowed = false;
             ModRuntimeTagStack.unregister(this);
             if (tag == this) tag = null;
             super.destroy();
