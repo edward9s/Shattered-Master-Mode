@@ -14,32 +14,50 @@ import com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MeleeWeapon;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 
 import java.util.HashSet;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /** Idle equipment upgrades; use native equip actions and actual unmodified levels. */
 final class AutorunEquipment {
     private static final Method TRUE_LEVEL = method(Item.class, "trueLevel", int.class);
+    // Older SPD-family hosts expose only the actual stored upgrade field.
+    // Item.level() is virtual and can include curse infusion or other bonuses.
+    private static final Field RAW_LEVEL = TRUE_LEVEL == null ? rawLevelField() : null;
     private static final Method DETACH_SEAL = method(Armor.class, "detachSeal", BrokenSeal.class);
 
     private static Method method(Class<?> owner, String name, Class<?> result) {
         try {
             Method method = owner.getMethod(name);
-            return method.getReturnType() == result ? method : null;
+            return method.getReturnType() == result && !Modifier.isStatic(method.getModifiers()) ? method : null;
         } catch (NoSuchMethodException | SecurityException e) {
             return null;
         }
     }
 
+    private static Field rawLevelField() {
+        try {
+            Field field = Item.class.getDeclaredField("level");
+            if (field.getType() != int.class || Modifier.isStatic(field.getModifiers())) return null;
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException | SecurityException e) {
+            return null;
+        }
+    }
+
     static boolean levelsAvailable() {
-        return TRUE_LEVEL != null;
+        return TRUE_LEVEL != null || RAW_LEVEL != null;
     }
 
     static int level(Item item) {
         try {
-            return (Integer) TRUE_LEVEL.invoke(item);
+            if (TRUE_LEVEL != null) return (Integer) TRUE_LEVEL.invoke(item);
+            if (RAW_LEVEL != null) return RAW_LEVEL.getInt(item);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Cannot read actual item level", e);
         }
+        throw new IllegalStateException("Actual item level API unavailable");
     }
 
     private static BrokenSeal detach(Armor armor) {
@@ -52,9 +70,17 @@ final class AutorunEquipment {
 
     private final HashSet<Item> rejected = new HashSet<>();
     private final AutorunRing rings = new AutorunRing();
+    private boolean warnedLevels;
 
     boolean manage(Hero hero) {
         if (hero.belongings.lostInventory()) return false;
+        if (!levelsAvailable()) {
+            if (!warnedLevels) {
+                warnedLevels = true;
+                GLog.w("Autorun: actual item level unavailable; automatic equipment disabled.");
+            }
+            return false;
+        }
         if (rings.manage(hero)) return true;
         MeleeWeapon weapon = bestWeapon(hero);
         if (weapon != null) {
