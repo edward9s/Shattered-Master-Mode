@@ -231,7 +231,7 @@ final class AutorunPath {
         // Refresh on the current and destination trap, so we can leave
         // before the protection expires. Blob immunity covers spawned gas/electricity.
         boolean needed = trapped(p);
-        if (needed) {
+        if (needed || (p == hero.pos && level.pit[p] && hero.flying)) {
             Buff.prolong(hero, Levitation.class, 5f);
             if (!hero.flying) return false;
         }
@@ -386,6 +386,10 @@ final class AutorunPath {
         if (trap) {
             if (!allowTraps || !(level.passable[p] || level.avoid[p]) || level.solid[p]) return false;
         } else if (!level.passable[p] || level.avoid[p]) return false;
+        return safeBlobs(p);
+    }
+
+    private boolean safeBlobs(int p) {
         for (int i = 0; i < hazards.size(); i++) {
             Blob blob = hazards.get(i);
             if (blob.cur[p] > 0 && !(allowBlobs && protectedBlob(blob))) return false;
@@ -451,6 +455,20 @@ final class AutorunPath {
     }
 
     boolean reached(int p) { return parent[p] >= 0; }
+    int steps(int p) { return distance[p]; }
+
+    // Pick the nearest reachable interaction cell, not the container itself.
+    int containerStand(int target) {
+        int best = -1;
+        for (int offset : offsets) {
+            int p = target + offset;
+            if (p < 0 || p >= parent.length || level.distance(p, target) != 1
+                    || !reached(p)) continue;
+            if (best < 0 || distance[p] < distance[best]) best = p;
+        }
+        return best;
+    }
+
     int door(int index) { return doors[index]; }
     int stand(int index) { return stands[index]; }
 
@@ -537,6 +555,32 @@ final class AutorunPath {
 
     boolean canFlash(int p) {
         return !occupied[p] && !blocked[p] && level.insideMap(p) && safe(p);
+    }
+
+    // Only the native ModAutoAttack.flash path may land on a trap or chasm
+    // that ordinary walking cannot reach. ModFlash grants levitation there.
+    boolean lootLanding(int p) {
+        if (canFlash(p)) return true;
+        return level.insideMap(p) && known(p) && !occupied[p] && !blocked[p]
+                && !danger[p] && !locked(p) && !level.solid[p]
+                && (level.passable[p] || level.avoid[p])
+                && (trapped(p) || level.pit[p])
+                && level.plants.get(p, null) == null && safeBlobs(p);
+    }
+
+    int containerLanding(int start, int target) {
+        int best = -1, risk = Integer.MAX_VALUE;
+        for (int offset : offsets) {
+            int p = target + offset;
+            if (p < 0 || p >= parent.length || p == start || level.distance(p, target) != 1
+                    || !lootLanding(p)) continue;
+            int rank = level.pit[p] ? 2 : trapped(p) ? 1 : 0;
+            if (rank < risk || (rank == risk && level.distance(start, p) < level.distance(start, best))) {
+                best = p;
+                risk = rank;
+            }
+        }
+        return best;
     }
 
     // An observed attack justifies approaching the source even when its

@@ -119,9 +119,13 @@ public class AutorunTest {
         assert ability.attachTo(hero);
         AutorunController controller = new AutorunController();
         loot.type = Heap.Type.CHEST;
-        assert controller.step(hero, level, false, false) && hero.pos == 25;
-        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest;
+        assert controller.step(hero, level, false, false) && hero.pos == 26;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest
+                && hero.curAction.dst == 25 && hero.pos == 26;
         loot.type = Heap.Type.HEAP;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.Move
+                && hero.curAction.dst == 25;
+        hero.pos = 25;
         assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
         level.heaps.remove(25);
         assert controller.step(hero, level, false, false) && hero.pos == 23;
@@ -237,6 +241,104 @@ public class AutorunTest {
         Dungeon.gold = gold;
     }
 
+    private static void testContainerApproach(Level level, Hero hero) {
+        Heap heap = new Heap() {
+            @Override public void open(Hero h) { type = Type.HEAP; }
+        };
+        heap.pos = 26;
+        heap.items.add(new Item());
+        level.heaps.put(heap.pos, heap);
+        for (Heap.Type type : new Heap.Type[]{Heap.Type.CHEST, Heap.Type.TOMB,
+                Heap.Type.SKELETON, Heap.Type.REMAINS, Heap.Type.LOCKED_CHEST,
+                Heap.Type.CRYSTAL_CHEST}) {
+            Notes.reset();
+            if (type == Heap.Type.LOCKED_CHEST) Notes.add(new GoldenKey(Dungeon.depth));
+            if (type == Heap.Type.CRYSTAL_CHEST) Notes.add(new CrystalKey(Dungeon.depth));
+            heap.type = type;
+            hero.pos = 22;
+            AutorunController controller = new AutorunController();
+            for (int p = 23; p <= 25; p++) {
+                assert controller.step(hero, level, false, false)
+                        && hero.curAction instanceof HeroAction.Move && hero.curAction.dst == p;
+                hero.pos = p;
+            }
+            assert controller.step(hero, level, false, false)
+                    && hero.curAction instanceof HeroAction.OpenChest
+                    && hero.curAction.dst == heap.pos && hero.pos == 25;
+            heap.type = Heap.Type.HEAP; // native completion
+            assert controller.step(hero, level, false, false)
+                    && hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 26;
+            hero.pos = 26;
+            assert controller.step(hero, level, false, false)
+                    && hero.curAction instanceof HeroAction.PickUp;
+        }
+        Notes.reset();
+        hero.pos = 25;
+        heap.type = Heap.Type.LOCKED_CHEST;
+        assert new AutorunController().step(hero, level, false, false)
+                && heap.type == Heap.Type.HEAP && hero.pos == 25;
+
+        // With a key held, an open that never completes must defer the
+        // actual container, not its adjacent interaction cell.
+        Notes.add(new GoldenKey(Dungeon.depth));
+        heap.type = Heap.Type.LOCKED_CHEST;
+        AutorunController controller = new AutorunController();
+        assert controller.step(hero, level, false, false)
+                && hero.curAction instanceof HeroAction.OpenChest && hero.curAction.dst == 26;
+        hero.curAction = null;
+        assert controller.step(hero, level, false, false)
+                && !(hero.curAction instanceof HeroAction.OpenChest);
+        Notes.reset();
+        level.heaps.remove(26);
+        hero.pos = 24;
+    }
+
+    private static void testContainerFlash(Level level, Hero hero) {
+        Heap heap = new Heap();
+        heap.pos = 26;
+        heap.type = Heap.Type.CHEST;
+        heap.items.add(new Item());
+        level.heaps.put(26, heap);
+        int cell = 25;
+        int old = level.map[cell];
+        boolean passable = level.passable[cell], avoid = level.avoid[cell], solid = level.solid[cell];
+        boolean pit = level.pit[cell];
+        com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap trap =
+                new com.shatteredpixel.shatteredpixeldungeon.levels.traps.ShockingTrap();
+        trap.pos = cell;
+        trap.active = true;
+        level.passable[cell] = false;
+        level.avoid[cell] = true;
+        level.solid[cell] = false;
+        Ability ability = new Ability();
+        assert ability.attachTo(hero);
+        for (boolean chasm : new boolean[]{false, true}) {
+            level.pit[cell] = chasm;
+            level.map[cell] = chasm ? Terrain.CHASM : Terrain.TRAP;
+            if (chasm) level.traps.remove(cell);
+            else level.traps.put(cell, trap);
+            hero.pos = 24;
+            ability.flashed = -1;
+            AutorunController controller = new AutorunController();
+            assert controller.step(hero, level, false, false) && ability.flashed == cell
+                    && ability.strikes == 0 && hero.pos == cell;
+            assert controller.step(hero, level, false, false)
+                    && hero.curAction instanceof HeroAction.OpenChest
+                    && hero.curAction.dst == heap.pos;
+            Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Levitation.class);
+            Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
+        }
+        ability.detach();
+        level.traps.remove(cell);
+        level.map[cell] = old;
+        level.passable[cell] = passable;
+        level.avoid[cell] = avoid;
+        level.solid[cell] = solid;
+        level.pit[cell] = pit;
+        level.heaps.remove(26);
+        hero.pos = 24;
+    }
+
     private static void testMotion(Level level, Hero hero) {
         // Use a separate corridor without transitions, so a normal move can
         // be continued in the native turn rather than returning to ready().
@@ -271,6 +373,25 @@ public class AutorunTest {
         level.pit[24] = true;
         assert !controller.continueMotion(hero, level, false);
         level.pit[24] = false;
+        // Continuous motion can use the same cached route to a container,
+        // but must yield at the interaction cell instead of entering it.
+        loot.type = Heap.Type.CHEST;
+        hero.pos = 22;
+        hero.ready = true;
+        controller = new AutorunController();
+        assert controller.step(hero, level, false, false) && hero.curAction.dst == 23;
+        assert controller.continueMotion(hero, level, false);
+        hero.ready = false;
+        hero.pos = 23;
+        assert controller.continueMotion(hero, level, false) && hero.curAction.dst == 24;
+        hero.pos = 24;
+        assert controller.continueMotion(hero, level, false) && hero.curAction.dst == 25;
+        hero.pos = 25;
+        assert !controller.continueMotion(hero, level, false);
+        hero.ready = true;
+        assert controller.step(hero, level, false, false)
+                && hero.curAction instanceof HeroAction.OpenChest && hero.curAction.dst == 26;
+
         level.heaps.remove(26);
         level.transitions.addAll(transitions);
         hero.pos = 24;
@@ -733,10 +854,12 @@ public class AutorunTest {
         assert controller.step(hero, level, false, false) && hero.curAction.dst == 25;
         assert hero.isImmune(gas.getClass());
         hero.pos = 25;
-        assert controller.step(hero, level, false, false) && hero.curAction.dst == 26;
-        hero.pos = 26;
-        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.OpenChest
+                && hero.curAction.dst == 26 && hero.pos == 25;
         chest.type = Heap.Type.HEAP;
+        assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.Move
+                && hero.curAction.dst == 26;
+        hero.pos = 26;
         assert controller.step(hero, level, false, false) && hero.curAction instanceof HeroAction.PickUp;
         level.heaps.remove(26);
         assert controller.step(hero, level, false, false) && hero.curAction.dst == 25;
@@ -757,7 +880,7 @@ public class AutorunTest {
         Ability ability = new Ability();
         assert ability.attachTo(hero);
         assert new AutorunController().step(hero, level, false, false);
-        assert ability.flashed == 26 && hero.isImmune(gas.getClass());
+        assert ability.flashed == 25 && hero.isImmune(gas.getClass());
         assert ability.strikes == 0;
         ability.detach();
         Buff.detach(hero, com.shatteredpixel.shatteredpixeldungeon.actors.buffs.BlobImmunity.class);
@@ -1050,6 +1173,8 @@ public class AutorunTest {
         testGas(level, hero);
         testRoute(level, hero);
         testMotion(level, hero);
+        testContainerApproach(level, hero);
+        testContainerFlash(level, hero);
         testPatrol(level, hero);
         assert new AutorunController().step(hero, level, true, false);
         assert hero.curAction instanceof HeroAction.Move && hero.curAction.dst == 25;
