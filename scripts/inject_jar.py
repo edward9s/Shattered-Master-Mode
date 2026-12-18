@@ -1268,6 +1268,15 @@ def rebuild_full_jar(
 # ModAnkh-only JAR mode
 # ---------------------------------------------------------------------------
 
+ANKH_OPTIONAL_ROOTS = {
+    "parry": "com/spd/mod/mechanics/ModParryRiposte.class",
+    "instant": "com/spd/mod/mechanics/ModInstantKill.class",
+    "force": "com/spd/mod/mechanics/ModForceHit.class",
+    "assassinate": "com/spd/mod/mechanics/ModAssassinate.class",
+    "autorun": "com/spd/mod/mechanics/ModAutorun.class",
+    "enemy_surge": "com/spd/mod/mechanics/ModEnemySurge.class",
+}
+
 ANKH_REQUIRED_ROOTS = {
     "com/spd/mod/items/WndModLoot.class",
     "com/spd/mod/mechanics/ModLootStorage.class",
@@ -1394,14 +1403,6 @@ def build_ankh_payload(
             "Missing ModAnkh dependency root(s): " + ", ".join(missing)
         )
 
-    optional_roots = {
-        "parry": "com/spd/mod/mechanics/ModParryRiposte.class",
-        "instant": "com/spd/mod/mechanics/ModInstantKill.class",
-        "force": "com/spd/mod/mechanics/ModForceHit.class",
-        "assassinate": "com/spd/mod/mechanics/ModAssassinate.class",
-        "autorun": "com/spd/mod/mechanics/ModAutorun.class",
-        "enemy_surge": "com/spd/mod/mechanics/ModEnemySurge.class",
-    }
     optional_labels = {
         "parry": "Parry/Riposte",
         "instant": "Instant Kill",
@@ -1411,7 +1412,7 @@ def build_ankh_payload(
         "enemy_surge": "Enemy Surge",
     }
     optional_closures: dict[str, set[str]] = {}
-    for feature, optional_root in optional_roots.items():
+    for feature, optional_root in ANKH_OPTIONAL_ROOTS.items():
         if optional_root in available:
             roots = [optional_root]
             if feature == "autorun" and MOTION_ENTRY in available:
@@ -2917,11 +2918,9 @@ def run_ankh_only(
 
     raw_core_jar = work / "rebased-ankh-core-payload.jar"
     injector.write_helper_payload_jar(raw_core_jar, core_payload)
-    core_helper_tmp, core_payload = adapt_ankh_payload(
+    _, core_payload = adapt_ankh_payload(
         java, target, raw_core_jar, work, target_game_root
     )
-    core_helper = work / "adapted-ankh-core-payload.jar"
-    shutil.copy2(core_helper_tmp, core_helper)
 
     adapted_optional: dict[str, dict[str, bytes]] = {}
     feature_labels = {
@@ -2953,10 +2952,6 @@ def run_ankh_only(
     probe_payload_jar = work / "rebased-ankh-optional-probe.jar"
     injector.write_helper_payload_jar(probe_payload_jar, probe_payload)
 
-    injector.step("Adapting and validating donor ModAnkh against target JAR")
-    patched_modankh, patched_dungeon = _original_patch_classes(
-        java, target, core_helper, donor_modankh, work, target_game_root
-    )
     patched_wnd_use_item = patch_wnd_use_item_action_names(
         java, target, work, target_game_root
     )
@@ -3001,6 +2996,24 @@ def run_ankh_only(
     payload = dict(core_payload)
     for feature in sorted(payload_features):
         payload.update(adapted_optional.get(feature, {}))
+
+    initial_buffs = ["com/spd/mod/mechanics/ModLastStand.class"]
+    initial_buffs.extend(
+        root for feature, root in ANKH_OPTIONAL_ROOTS.items() if feature in payload_features
+    )
+    for root in initial_buffs:
+        if root not in payload:
+            raise injector.InjectError("Missing starting buff payload: " + root)
+    final_helper = work / "adapted-ankh-final-payload.jar"
+    injector.write_helper_payload_jar(final_helper, payload)
+    injector.step("Adapting donor ModAnkh and patching new hero buffs")
+    patched_modankh, patched_dungeon = _original_patch_classes(
+        java, target, final_helper, donor_modankh, work, target_game_root,
+        initial_buffs=[root.removesuffix(".class") for root in initial_buffs],
+    )
+    injector.log("New hero buffs: " + ", ".join(
+        root.rsplit("/", 1)[-1].removesuffix(".class") for root in initial_buffs
+    ))
 
     injector.step("Repacking target JAR")
     output.parent.mkdir(parents=True, exist_ok=True)

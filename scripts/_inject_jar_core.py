@@ -582,6 +582,9 @@ public class JarInjectorHelper {
     static final String HERO = "com/shatteredpixel/shatteredpixeldungeon/actors/hero/Hero";
     static final String ITEM = "com/shatteredpixel/shatteredpixeldungeon/items/Item";
     static final String ANKH = "com/shatteredpixel/shatteredpixeldungeon/items/Ankh";
+    static final String BUFF = "com/shatteredpixel/shatteredpixeldungeon/actors/buffs/Buff";
+    static final String CHAR = "com/shatteredpixel/shatteredpixeldungeon/actors/Char";
+    static final String AFFECT_DESC = "(L" + CHAR + ";Ljava/lang/Class;)L" + BUFF + ";";
     static final String HERO_DESC = "L" + HERO + ";";
     static final String ITEM_DESC = "L" + ITEM + ";";
     static final String SET_CURRENT_DESC = "(" + HERO_DESC + ")V";
@@ -981,10 +984,28 @@ public class JarInjectorHelper {
         System.out.println("ModAnkh target API check: OK");
     }
 
-    static byte[] patchDungeon(byte[] original) {
-        MemberInfo collect = resolveMethod(ITEM, "collect", "()Z");
-        if (collect == null || !memberAccessible(MOD_ANKH, collect)) {
-            throw new IllegalStateException("Target Item.collect()Z is missing or inaccessible");
+    static byte[] patchDungeon(byte[] original, String[] initialBuffs) {
+        if (initialBuffs.length == 0) {
+            MemberInfo collect = resolveMethod(ITEM, "collect", "()Z");
+            if (collect == null || !memberAccessible(MOD_ANKH, collect)) {
+                throw new IllegalStateException("Target Item.collect()Z is missing or inaccessible");
+            }
+        } else {
+            MemberInfo affect = resolveMethod(BUFF, "affect", AFFECT_DESC);
+            if (affect == null || (affect.access & Opcodes.ACC_STATIC) == 0
+                    || !memberAccessible(DUNGEON, affect)) {
+                throw new IllegalStateException("Target Buff.affect(Char, Class) is missing or inaccessible");
+            }
+            MemberInfo hero = resolveField(DUNGEON, "hero", HERO_DESC);
+            if (hero == null || (hero.access & Opcodes.ACC_STATIC) == 0
+                    || !memberAccessible(DUNGEON, hero)) {
+                throw new IllegalStateException("Target Dungeon.hero static field is missing or inaccessible");
+            }
+            for (String buff : initialBuffs) {
+                if (!classes.containsKey(buff) || !isSubclass(buff, BUFF)) {
+                    throw new IllegalStateException("Missing or invalid starting buff payload: " + buff);
+                }
+            }
         }
 
         ClassReader reader = new ClassReader(original);
@@ -1010,6 +1031,14 @@ public class JarInjectorHelper {
                     }
 
                     @Override
+                    public void visitLdcInsn(Object value) {
+                        if (value instanceof Type && ((Type) value).getSort() == Type.OBJECT
+                                && Arrays.asList(initialBuffs).contains(
+                                ((Type) value).getInternalName())) alreadyInjected[0] = true;
+                        super.visitLdcInsn(value);
+                    }
+
+                    @Override
                     public void visitMethodInsn(int opcode, String owner, String methodName,
                                                 String methodDesc, boolean isInterface) {
                         super.visitMethodInsn(opcode, owner, methodName, methodDesc, isInterface);
@@ -1018,11 +1047,20 @@ public class JarInjectorHelper {
                                 && ("(L" + HERO + ";)V").equals(methodDesc);
                         if (!anchor) return;
                         anchors[0]++;
-                        super.visitTypeInsn(Opcodes.NEW, MOD_ANKH);
-                        super.visitInsn(Opcodes.DUP);
-                        super.visitMethodInsn(Opcodes.INVOKESPECIAL, MOD_ANKH, "<init>", "()V", false);
-                        super.visitMethodInsn(Opcodes.INVOKEVIRTUAL, ITEM, "collect", "()Z", false);
-                        super.visitInsn(Opcodes.POP);
+                        if (initialBuffs.length == 0) {
+                            super.visitTypeInsn(Opcodes.NEW, MOD_ANKH);
+                            super.visitInsn(Opcodes.DUP);
+                            super.visitMethodInsn(Opcodes.INVOKESPECIAL, MOD_ANKH, "<init>", "()V", false);
+                            super.visitMethodInsn(Opcodes.INVOKEVIRTUAL, ITEM, "collect", "()Z", false);
+                            super.visitInsn(Opcodes.POP);
+                        } else {
+                            for (String buff : initialBuffs) {
+                                super.visitFieldInsn(Opcodes.GETSTATIC, DUNGEON, "hero", HERO_DESC);
+                                super.visitLdcInsn(Type.getObjectType(buff));
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, BUFF, "affect", AFFECT_DESC, false);
+                                super.visitInsn(Opcodes.POP);
+                            }
+                        }
                     }
 
                     @Override
@@ -1034,7 +1072,7 @@ public class JarInjectorHelper {
         };
         reader.accept(visitor, 0);
 
-        if (alreadyInjected[0]) throw new IllegalStateException("Dungeon.init() already creates ModAnkh");
+        if (alreadyInjected[0]) throw new IllegalStateException("Dungeon.init() already contains SMM injection");
         if (initMethods[0] != 1) {
             throw new IllegalStateException("Expected one static Dungeon.init()V, found " + initMethods[0]);
         }
@@ -1046,9 +1084,9 @@ public class JarInjectorHelper {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 5) {
+        if (args.length < 5) {
             throw new IllegalArgumentException(
-                    "Usage: JarInjectorHelper <target.jar> <donor.jar> <donor-ModAnkh.class> <out-ModAnkh.class> <out-Dungeon.class>");
+                    "Usage: JarInjectorHelper <target.jar> <donor.jar> <donor-ModAnkh.class> <out-ModAnkh.class> <out-Dungeon.class> [starting-buff ...]");
         }
         Path targetJar = Paths.get(args[0]);
         Path donorJar = Paths.get(args[1]);
@@ -1075,7 +1113,7 @@ public class JarInjectorHelper {
         validateModAnkh(modAnkh);
 
         byte[] dungeon = readJarEntry(targetJar, DUNGEON + ".class");
-        byte[] patchedDungeon = patchDungeon(dungeon);
+        byte[] patchedDungeon = patchDungeon(dungeon, Arrays.copyOfRange(args, 5, args.length));
 
         Files.write(outModAnkh, modAnkh);
         Files.write(outDungeon, patchedDungeon);
@@ -1091,6 +1129,7 @@ def patch_classes(
     donor_modankh: Path,
     work: Path,
     target_game_root: str = SOURCE_GAME_INTERNAL_ROOT,
+    initial_buffs: Sequence[str] = (),
 ) -> tuple[Path, Path]:
     helper = work / "JarInjectorHelper.java"
     helper_source = JAVA_HELPER.replace(
@@ -1109,6 +1148,7 @@ def patch_classes(
         donor_modankh,
         out_modankh,
         out_dungeon,
+        *initial_buffs,
     ])
     if not out_modankh.is_file() or not out_dungeon.is_file():
         raise InjectError("Bytecode helper did not produce patched class files")

@@ -74,7 +74,7 @@ python inject_apk.py TARGET.apk --ankh-only
 python inject_jar.py TARGET.jar --ankh-only
 ```
 
-`--ankh-only` always includes the **ModAnkh + ModLastStand** core, including Store, Loot, Debug Console, and the Last Stand Tag.
+`--ankh-only` always includes the **ModAnkh + ModLastStand** core, including Store, Loot, Debug Console, and the Last Stand Tag. New heroes start with Last Stand and every compatible optional buff attached at its normal defaults, rather than receiving ModAnkh in their backpack. ModAnkh remains available through the Debug Console.
 
 When the target is compatible, it also adds these optional buffs:
 

@@ -508,6 +508,29 @@ def configure(public_module) -> None:
             allowed,
         )
 
+    def patch_dungeon(text, hero_class_descriptor, hero_descriptor, initial_buffs=(last_stand,)):
+        # The core stages only Last Stand here. Final optional classes are chosen
+        # after the combat-hook checks in compile_smali_with_buff_click.
+        target_index = public_module._current_target_index
+        prefix = public_module._current_game_prefix
+        dungeon = injector.game_descriptor(prefix, "Dungeon")
+        char = injector.game_descriptor(prefix, "actors/Char")
+        buff = injector.game_descriptor(prefix, "actors/buffs/Buff")
+        affect = injector.resolve_member(
+            target_index, buff, ("affect", f"({char}Ljava/lang/Class;){buff}"),
+            method=True,
+        )
+        if affect is None or not {"public", "static"}.issubset(affect[1]):
+            raise injector.InjectError("Target Buff.affect(Char, Class) is missing or inaccessible")
+        hero = injector.resolve_member(
+            target_index, dungeon, ("hero", hero_descriptor), method=False,
+        )
+        if hero is None or "static" not in hero[1]:
+            raise injector.InjectError("Target Dungeon.hero static field is missing")
+        return public_module._original_patch_dungeon(
+            text, hero_class_descriptor, hero_descriptor, initial_buffs,
+        )
+
     def compile_smali_with_buff_click(
         java: Path,
         smali_jar: Path,
@@ -746,6 +769,36 @@ def configure(public_module) -> None:
             payload_path = directory / Path(descriptor[1:-1] + ".smali")
             payload_path.unlink(missing_ok=True)
 
+        initial_buffs = [last_stand]
+        initial_buffs.extend(
+            descriptor for enabled, descriptor in (
+                (parry_enabled, parry_riposte),
+                (instant_enabled, instant_kill),
+                (force_enabled, force_hit),
+                (assassinate_enabled, assassinate),
+                (autorun_enabled, autorun),
+                (enemy_surge_enabled, enemy_surge),
+            ) if enabled
+        )
+        for descriptor in initial_buffs:
+            if not (directory / Path(descriptor[1:-1] + ".smali")).is_file():
+                raise injector.InjectError("Missing starting buff payload: " + descriptor)
+        prefix = public_module._current_game_prefix
+        dungeon = injector.game_descriptor(prefix, "Dungeon")
+        dungeon_path = directory / Path(dungeon[1:-1] + ".smali")
+        dungeon_path.write_text(
+            patch_dungeon(
+                public_module._current_target_index[dungeon].text,
+                injector.game_descriptor(prefix, "actors/hero/HeroClass"),
+                injector.game_descriptor(prefix, "actors/hero/Hero"),
+                initial_buffs,
+            ),
+            encoding="utf-8",
+        )
+        injector.log("New hero buffs: " + ", ".join(
+            descriptor.rsplit("/", 1)[-1][:-1] for descriptor in initial_buffs
+        ))
+
         try:
             public_module._original_compile_smali(
                 java, smali_jar, directory, output, api
@@ -775,6 +828,6 @@ def configure(public_module) -> None:
     injector.build_debug_payload = build_ankh_payload
     injector.payload_compatibility_errors = payload_compatibility_errors
     injector.find_class = public_module._original_find_class
-    injector.patch_dungeon = public_module._original_patch_dungeon
+    injector.patch_dungeon = patch_dungeon
     injector.compile_smali = compile_smali_with_buff_click
     injector.output_path = output_path
