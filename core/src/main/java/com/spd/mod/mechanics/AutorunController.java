@@ -774,6 +774,14 @@ final class AutorunController implements Callback {
                 || type == Heap.Type.REMAINS || type == Heap.Type.TOMB;
     }
 
+    private static boolean floorAction(HeroAction action, boolean up) {
+        if (action == null) return false;
+        String name = action.getClass().getName();
+        String prefix = HeroAction.class.getName() + "$";
+        return name.equals(prefix + "LvlTransition")
+                || name.equals(prefix + (up ? "Ascend" : "Descend"));
+    }
+
     private boolean stairs(Hero hero, Level level, boolean up, ModAutoAttack ability) {
         int cell = up ? level.entrance() : level.exit();
         if (cell <= 0 || cell >= level.length()) return false;
@@ -781,14 +789,14 @@ final class AutorunController implements Callback {
             LevelTransition t = level.getTransition(cell);
             if (t == null || t.destDepth != Dungeon.depth-1 || t.destBranch != Dungeon.branch
                     || (t.type != LevelTransition.Type.REGULAR_ENTRANCE
-                    && !(Dungeon.depth == 1 && "SURFACE".equals(t.type.name())))) return false;
+                    && !(Dungeon.depth == 1 && "SURFACE".equals(((Enum<?>) t.type).name())))) return false;
         } else if (!AutorunInventory.ordinaryExit(level, cell)) return false;
         if (hero.pos != cell) {
             if (path.reached(cell)) return move(hero, cell);
             return ability != null && path.canFlash(cell) && protect(hero, cell) && ability.flash(cell);
         }
         if (level.heaps.get(cell, null) != null || hero.rooted) return false;
-        if (!hero.handle(cell) || !(hero.curAction instanceof HeroAction.LvlTransition)) {
+        if (!hero.handle(cell) || !(floorAction(hero.curAction, up))) {
             hero.curAction = null;
             GLog.w("Autorun: native stairs action was not a floor transition.");
             return false;

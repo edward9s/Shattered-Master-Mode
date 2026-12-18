@@ -14,9 +14,42 @@ import com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MeleeWeapon;
 import com.shatteredpixel.shatteredpixeldungeon.utils.GLog;
 
 import java.util.HashSet;
+import java.lang.reflect.Method;
 
 /** Idle equipment upgrades; use native equip actions and actual unmodified levels. */
 final class AutorunEquipment {
+    private static final Method TRUE_LEVEL = method(Item.class, "trueLevel", int.class);
+    private static final Method DETACH_SEAL = method(Armor.class, "detachSeal", BrokenSeal.class);
+
+    private static Method method(Class<?> owner, String name, Class<?> result) {
+        try {
+            Method method = owner.getMethod(name);
+            return method.getReturnType() == result ? method : null;
+        } catch (NoSuchMethodException | SecurityException e) {
+            return null;
+        }
+    }
+
+    static boolean levelsAvailable() {
+        return TRUE_LEVEL != null;
+    }
+
+    static int level(Item item) {
+        try {
+            return (Integer) TRUE_LEVEL.invoke(item);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot read actual item level", e);
+        }
+    }
+
+    private static BrokenSeal detach(Armor armor) {
+        try {
+            return (BrokenSeal) DETACH_SEAL.invoke(armor);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot detach armor seal", e);
+        }
+    }
+
     private final HashSet<Item> rejected = new HashSet<>();
     private final AutorunRing rings = new AutorunRing();
 
@@ -42,6 +75,7 @@ final class AutorunEquipment {
     }
 
     MeleeWeapon bestWeapon(Hero hero) {
+        if (!levelsAvailable()) return null;
         KindOfWeapon current = hero.belongings.weapon();
         if (current != null && (!(current instanceof MeleeWeapon) || current.cursed
                 || ((MeleeWeapon) current).hasCurseEnchant())) return null;
@@ -49,7 +83,7 @@ final class AutorunEquipment {
         for (Item item : hero.belongings) {
             if (item instanceof RingOfForce && item.isEquipped(hero)) return null;
         }
-        String subclass = hero.subClass.name();
+        String subclass = ((Enum<?>) hero.subClass).name();
         if ("CHAMPION".equals(subclass)) return null;
         boolean staffOnly = "BATTLEMAGE".equals(subclass);
         int strength = hero.STR();
@@ -60,7 +94,7 @@ final class AutorunEquipment {
             if (!(item instanceof MeleeWeapon) || item.isEquipped(hero) || item.cursed
                     || rejected.contains(item) || (staffOnly && !(item instanceof MagesStaff))) continue;
             MeleeWeapon weapon = (MeleeWeapon) item;
-            if (weapon.hasCurseEnchant() || weapon.STRReq(weapon.trueLevel()) > strength) continue;
+            if (weapon.hasCurseEnchant() || weapon.STRReq(level(weapon)) > strength) continue;
             double candidate = weaponScore(weapon, strength);
             if (candidate > score) {
                 best = weapon;
@@ -71,7 +105,7 @@ final class AutorunEquipment {
     }
 
     static double weaponScore(MeleeWeapon weapon, int strength) {
-        int level = weapon.trueLevel();
+        int level = level(weapon);
         double damage = (weapon.augment.damageFactor(weapon.min(level))
                 + weapon.augment.damageFactor(weapon.max(level))) / 2.0
                 + Math.max(0, strength - weapon.STRReq(level)) * 0.5;
@@ -86,19 +120,21 @@ final class AutorunEquipment {
     }
 
     Armor bestArmor(Hero hero) {
+        if (!levelsAvailable()) return null;
         Armor current = hero.belongings.armor();
         if (current != null && (current.cursed || current.hasCurseGlyph()
                 || current instanceof ClassArmor)) return null;
         BrokenSeal seal = current == null ? null : current.checkSeal();
         int strength = hero.STR();
-        int score = current == null ? -1 : armorScore(current, current.trueLevel());
+        if (seal != null && DETACH_SEAL == null) return null;
+        int score = current == null ? -1 : armorScore(current, level(current));
         Armor best = null;
         for (Item item : hero.belongings) {
             if (!(item instanceof Armor) || item instanceof ClassArmor || item.isEquipped(hero)
                     || item.cursed || rejected.contains(item)) continue;
             Armor armor = (Armor) item;
             if (armor.hasCurseGlyph() || (seal != null && armor.checkSeal() != null)) continue;
-            int level = armor.trueLevel() + (seal != null && seal.level() > 0 ? 1 : 0);
+            int level = level(armor) + (seal != null && seal.level() > 0 ? 1 : 0);
             if (armor.STRReq(level) > strength) continue;
             int candidate = armorScore(armor, level);
             if (candidate > score) {
@@ -111,20 +147,21 @@ final class AutorunEquipment {
 
     /** Sell only an unambiguously inferior spare, using the same scores as equip. */
     static boolean weaker(Hero hero, Item item) {
+        if (!levelsAvailable()) return false;
         if (item == null || item.unique || item.cursed || item.quantity() != 1
                 || item.isEquipped(hero) || Dungeon.quickslot.contains(item)) return false;
         int strength = hero.STR();
         if (item instanceof MeleeWeapon) {
-            if (item instanceof MagesStaff || "CHAMPION".equals(hero.subClass.name())) return false;
+            if (item instanceof MagesStaff || "CHAMPION".equals(((Enum<?>) hero.subClass).name())) return false;
             for (Item held : hero.belongings)
                 if (held instanceof RingOfForce && held.isEquipped(hero)) return false;
             KindOfWeapon current = hero.belongings.weapon();
             if (!(current instanceof MeleeWeapon) || current.cursed) return false;
             MeleeWeapon spare = (MeleeWeapon) item, worn = (MeleeWeapon) current;
             return spare.enchantment == null && !worn.hasCurseEnchant()
-                    && spare.trueLevel() <= worn.trueLevel()
-                    && spare.STRReq(spare.trueLevel()) <= strength
-                    && worn.STRReq(worn.trueLevel()) <= strength
+                    && level(spare) <= level(worn)
+                    && spare.STRReq(level(spare)) <= strength
+                    && worn.STRReq(level(worn)) <= strength
                     && weaponScore(spare, strength) >= 0
                     && weaponScore(spare, strength) < weaponScore(worn, strength);
         }
@@ -132,10 +169,10 @@ final class AutorunEquipment {
             Armor spare = (Armor) item, worn = hero.belongings.armor();
             return worn != null && !worn.cursed && !worn.hasCurseGlyph()
                     && spare.glyph == null && spare.checkSeal() == null
-                    && spare.trueLevel() <= worn.trueLevel()
-                    && spare.STRReq(spare.trueLevel()) <= strength
-                    && worn.STRReq(worn.trueLevel()) <= strength
-                    && armorScore(spare, spare.trueLevel()) < armorScore(worn, worn.trueLevel());
+                    && level(spare) <= level(worn)
+                    && spare.STRReq(level(spare)) <= strength
+                    && worn.STRReq(level(worn)) <= strength
+                    && armorScore(spare, level(spare)) < armorScore(worn, level(worn));
         }
         return false;
     }
@@ -149,13 +186,14 @@ final class AutorunEquipment {
     private static boolean equipArmor(Hero hero, Armor current, Armor next) {
         BrokenSeal seal = current == null ? null : current.checkSeal();
         if (seal == null) return next.doEquip(hero);
+        if (DETACH_SEAL == null) return false;
         Armor.Glyph sealGlyph = seal.getGlyph();
         Armor.Glyph oldGlyph = current.glyph;
         Armor.Glyph nextGlyph = next.glyph;
         boolean conflict = oldGlyph != null && nextGlyph != null
                 && oldGlyph.getClass() != nextGlyph.getClass();
         if (conflict) seal.setGlyph(null);
-        if (current.detachSeal() != seal) throw new IllegalStateException("Unexpected seal");
+        if (detach(current) != seal) throw new IllegalStateException("Unexpected seal");
         next.affixSeal(seal);
         if (conflict) {
             next.inscribe(nextGlyph);
@@ -164,7 +202,7 @@ final class AutorunEquipment {
             }
         }
         if (next.doEquip(hero)) return true;
-        if (next.detachSeal() != seal) throw new IllegalStateException("Cannot restore seal");
+        if (detach(next) != seal) throw new IllegalStateException("Cannot restore seal");
         next.inscribe(nextGlyph);
         seal.setGlyph(sealGlyph);
         current.affixSeal(seal);

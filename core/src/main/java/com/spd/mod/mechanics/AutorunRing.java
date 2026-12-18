@@ -21,24 +21,24 @@ final class AutorunRing {
 
     static boolean better(Item candidate, Item current) {
         if (wealth(candidate) != wealth(current)) return wealth(candidate);
-        return candidate.trueLevel() > current.trueLevel();
+        return AutorunEquipment.level(candidate) > AutorunEquipment.level(current);
     }
 
     // Reserve at least one useful Wealth ring. Once equipped, only a stronger
     // Wealth ring may displace an existing Wealth ring; keep the other ring.
     static Item replace(Item candidate, Item ring, Item misc) {
         if (!wealth(candidate)) return null;
-        boolean hasWealth = (wealth(ring) && !ring.cursed && ring.trueLevel() >= 0)
-                || (wealth(misc) && !misc.cursed && misc.trueLevel() >= 0);
+        boolean hasWealth = (wealth(ring) && !ring.cursed && AutorunEquipment.level(ring) >= 0)
+                || (wealth(misc) && !misc.cursed && AutorunEquipment.level(misc) >= 0);
         Item weakest = null;
         for (Item worn : new Item[]{ring, misc}) {
             if (!ring(worn) || worn.cursed) continue;
             if (hasWealth) {
-                if (!wealth(worn) || candidate.trueLevel() <= worn.trueLevel()) continue;
-            } else if (wealth(worn) && candidate.trueLevel() <= worn.trueLevel()) {
+                if (!wealth(worn) || AutorunEquipment.level(candidate) <= AutorunEquipment.level(worn)) continue;
+            } else if (wealth(worn) && AutorunEquipment.level(candidate) <= AutorunEquipment.level(worn)) {
                 continue;
             }
-            if (weakest == null || worn.trueLevel() < weakest.trueLevel()) weakest = worn;
+            if (weakest == null || AutorunEquipment.level(worn) < AutorunEquipment.level(weakest)) weakest = worn;
         }
         return weakest;
     }
@@ -51,11 +51,12 @@ final class AutorunRing {
     }
 
     static AutorunInventory.Entry best(Hero hero) {
+        if (!AutorunEquipment.levelsAvailable()) return null;
         AutorunInventory.Entry best = null;
         for (AutorunInventory.Entry entry : AutorunInventory.items(hero)) {
             Item item = entry.item;
             if (!ring(item) || item.cursed || item.quantity() != 1
-                    || item.isEquipped(hero) || item.trueLevel() < 0) continue;
+                    || item.isEquipped(hero) || AutorunEquipment.level(item) < 0) continue;
             if (best == null || better(item, best.item)) best = entry;
         }
         return best;
@@ -69,7 +70,7 @@ final class AutorunRing {
     }
 
     boolean manage(Hero hero) {
-        if (disabled || hero.belongings.lostInventory()) return false;
+        if (disabled || !AutorunEquipment.levelsAvailable() || hero.belongings.lostInventory()) return false;
         AutorunInventory.Entry entry;
         Item item;
         Method equip, unequip = null;

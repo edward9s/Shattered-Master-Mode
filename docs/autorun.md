@@ -27,3 +27,5 @@ Apply `ModAutorun` to the hero from the buff menu or use `affect ModAutorun` in 
 - Run identifies and cleanses owned artifacts, but only cleanses cursed wands, preserving level and charge knowledge. Includes Loot storage; no scrolls consumed.
 
 Autorun does not heal the hero or solve custom boss mechanics. When no action is available, Run switches off. Toggle it again after resolving the obstruction. Rebuild the Injection Kit to include the new classes.
+
+Host compatibility: enum names use the Java Enum API; native stair actions are recognized by their runtime class (LvlTransition or directional Ascend/Descend). Equipment comparison and weaker-item sales require the native trueLevel API; missing it disables those operations rather than guessing effective levels. Seal transfer requires the native BrokenSeal-returning detachSeal API; otherwise sealed armor is preserved.
