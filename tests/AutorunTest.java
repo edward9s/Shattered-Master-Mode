@@ -993,8 +993,8 @@ public class AutorunTest {
         for (int i = 22; i <= 26; i++) level.passable[i] = true;
         Gdx.app = (Application) Proxy.newProxyInstance(Application.class.getClassLoader(),
                 new Class<?>[]{Application.class}, (proxy, method, params) -> null);
-        testLootPreparation(level, hero);
         testAffect(hero);
+        testLootPreparation(level, hero);
         testAvoidance(level, hero);
         testMobileInvulnerability(level, hero);
         testTemporaryBlock(level, hero);
