@@ -39,7 +39,7 @@ import java.lang.reflect.Proxy;
  * Tag and an optional map long-press gesture. Non-Hero bearers own only their
  * buff state and never install or remove the player's runtime UI.
  */
-public class ModAssassinate extends Buff {
+public class ModAssassinate extends Buff implements ModAutoAttack {
 
     private static final String ASSASSIN_ENABLED = "assassin_enabled";
     private static final String MAP_LONG_PRESS_ENABLED = "map_long_press_enabled";
@@ -72,8 +72,24 @@ public class ModAssassinate extends Buff {
         return null;
     }
 
+    @Override
     public boolean assassinEnabled() {
         return assassinEnabled;
+    }
+
+    @Override
+    public boolean flash(int cell) {
+        return assassinEnabled && ModFlash.perform(target, cell);
+    }
+
+    @Override
+    public int landing(Char enemy) {
+        return assassinEnabled ? ModAssassin.findBestPos(target, enemy) : -1;
+    }
+
+    @Override
+    public void strike(Char enemy, int landing, Callback finished) {
+        ModAssassin.performAt(target, enemy, landing, finished);
     }
 
     public boolean mapLongPressEnabled() {

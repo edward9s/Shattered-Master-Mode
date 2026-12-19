@@ -1492,7 +1492,8 @@ public final class ModDebug {
             buff = attachBuff(target, raw, null);
         }
 
-        if (buff == null) {
+        // Buff.affect can return a new instance even when attachTo rejected the target.
+        if (buff == null || buff.target != target) {
             throw new IllegalStateException(str(
                     "Buff could not be attached: ",
                     raw.getSimpleName()));

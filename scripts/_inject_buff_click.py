@@ -9,6 +9,7 @@ INSTANT_KILL = "Lcom/spd/mod/mechanics/ModInstantKill;"
 FORCE_HIT = "Lcom/spd/mod/mechanics/ModForceHit;"
 PARRY_RIPOSTE = "Lcom/spd/mod/mechanics/ModParryRiposte;"
 ASSASSINATE = "Lcom/spd/mod/mechanics/ModAssassinate;"
+AUTORUN = "Lcom/spd/mod/mechanics/ModAutorun;"
 ENEMY_SURGE = "Lcom/spd/mod/mechanics/ModEnemySurge;"
 
 LAST_STAND_HANDLER = (LAST_STAND, "open")
@@ -16,6 +17,7 @@ INSTANT_KILL_HANDLER = (INSTANT_KILL, "openInfo")
 FORCE_HIT_HANDLER = (FORCE_HIT, "openInfo")
 PARRY_RIPOSTE_HANDLER = (PARRY_RIPOSTE, "openInfo")
 ASSASSINATE_HANDLER = (ASSASSINATE, "openInfo")
+AUTORUN_HANDLER = (AUTORUN, "openInfo")
 ENEMY_SURGE_HANDLER = (ENEMY_SURGE, "openInfo")
 
 INFO_HELPER = "smmNativeInfo"
@@ -24,7 +26,7 @@ _LEGACY_HELPERS = ("smmLastStandInfo", "smm$lastStandInfo")
 
 
 def selected_handlers(
-    *, parry: bool, instant: bool, force: bool, assassinate: bool, enemy_surge: bool
+    *, parry: bool, instant: bool, force: bool, assassinate: bool, autorun: bool, enemy_surge: bool
 ):
     handlers = [LAST_STAND_HANDLER]
     if parry:
@@ -35,6 +37,8 @@ def selected_handlers(
         handlers.append(FORCE_HIT_HANDLER)
     if assassinate:
         handlers.append(ASSASSINATE_HANDLER)
+    if autorun:
+        handlers.append(AUTORUN_HANDLER)
     if enemy_surge:
         handlers.append(ENEMY_SURGE_HANDLER)
     return tuple(handlers)

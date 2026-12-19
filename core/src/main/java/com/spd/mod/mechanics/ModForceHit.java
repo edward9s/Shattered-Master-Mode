@@ -51,6 +51,7 @@ public class ModForceHit extends Buff {
      * invulnerability or replace native attack presentation.
      */
     public static boolean forceHitCheck(Char attacker, Char defender) {
+        ModAttackObserver.observe(attacker, defender);
         return attacker != null
                 && defender != null
                 && attacker != defender

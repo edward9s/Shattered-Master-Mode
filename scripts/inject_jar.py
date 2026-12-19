@@ -1268,6 +1268,15 @@ def rebuild_full_jar(
 # ModAnkh-only JAR mode
 # ---------------------------------------------------------------------------
 
+ANKH_OPTIONAL_ROOTS = {
+    "parry": "com/spd/mod/mechanics/ModParryRiposte.class",
+    "instant": "com/spd/mod/mechanics/ModInstantKill.class",
+    "force": "com/spd/mod/mechanics/ModForceHit.class",
+    "assassinate": "com/spd/mod/mechanics/ModAssassinate.class",
+    "autorun": "com/spd/mod/mechanics/ModAutorun.class",
+    "enemy_surge": "com/spd/mod/mechanics/ModEnemySurge.class",
+}
+
 ANKH_REQUIRED_ROOTS = {
     "com/spd/mod/items/WndModLoot.class",
     "com/spd/mod/mechanics/ModLootStorage.class",
@@ -1337,14 +1346,122 @@ def _smm_dependencies(data: bytes, available: set[str]) -> set[str]:
     return deps
 
 
+MOTION_ENTRY = "com/spd/mod/mechanics/AutorunMotion.class"
+
+
+def supports_autorun_motion(target: Path, target_game_root: str) -> bool:
+    with zipfile.ZipFile(target) as archive:
+        trigger = target_game_root + "/actors/buffs/TargetActTriggerBuff.class"
+        hero = target_game_root + "/actors/hero/Hero.class"
+        return (trigger in archive.namelist() and hero in archive.namelist()
+                and b"onTargetAct" in archive.read(trigger)
+                and b"onTargetAct" in archive.read(hero))
+
+
+AUTORUN_MOTION_HELPER = r'''
+import java.nio.file.*;
+import jdk.internal.org.objectweb.asm.*;
+
+public class SmmHeroMotionPatcher {
+    public static void main(String[] args) throws Exception {
+        ClassReader hero = new ClassReader(Files.readAllBytes(Paths.get(args[0])));
+        ClassReader donor = new ClassReader(Files.readAllBytes(Paths.get(args[1])));
+        String owner = donor.getClassName();
+        String desc = "(L" + hero.getClassName() + ";)Z";
+        final boolean[] available = {false};
+        donor.accept(new ClassVisitor(Opcodes.ASM8) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                if (name.equals("onHeroAct") && type.equals(desc)
+                        && (access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC))
+                                == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) available[0] = true;
+                return null;
+            }
+        }, ClassReader.SKIP_CODE);
+        if (!available[0]) throw new IllegalStateException(
+                "Donor lacks ModAutorun.onHeroAct; rebuild the Injection Kit");
+        ClassWriter writer = new ClassWriter(hero, 0);
+        final int[] count = {0};
+        hero.accept(new ClassVisitor(Opcodes.ASM8, writer) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                MethodVisitor base = super.visitMethod(access, name, type, signature, exceptions);
+                if (!name.equals("act") || !type.equals("()Z")
+                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
+                    return base;
+                count[0]++;
+                return new MethodVisitor(Opcodes.ASM8, base) {
+                    @Override public void visitCode() {
+                        super.visitCode();
+                        super.visitVarInsn(Opcodes.ALOAD, 0);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "onHeroAct", desc, false);
+                        super.visitInsn(Opcodes.POP);
+                    }
+                    @Override public void visitMethodInsn(int opcode, String calledOwner,
+                            String calledName, String calledType, boolean isInterface) {
+                        if (owner.equals(calledOwner) && "onHeroAct".equals(calledName))
+                            throw new IllegalStateException("Hero.act() already contains Autorun motion hook");
+                        super.visitMethodInsn(opcode, calledOwner, calledName, calledType, isInterface);
+                    }
+                    @Override public void visitMaxs(int stack, int locals) {
+                        super.visitMaxs(Math.max(1, stack), locals);
+                    }
+                };
+            }
+        }, 0);
+        if (count[0] != 1) throw new IllegalStateException("Expected one executable Hero.act()Z");
+        Files.write(Paths.get(args[2]), writer.toByteArray());
+    }
+}
+'''
+
+
+def patch_autorun_motion_jar(
+    java: Path, target: Path, work: Path, target_game_root: str,
+    payload: dict[str, bytes], overlays: dict[str, bytes],
+) -> None:
+    if MOTION_ENTRY in payload:
+        return
+    owner = "com/spd/mod/mechanics/ModAutorun.class"
+    if owner not in payload:
+        raise injector.InjectError("Missing ModAutorun payload")
+    entry = target_game_root + "/actors/hero/Hero.class"
+    original = overlays.get(entry)
+    if original is None:
+        with zipfile.ZipFile(target) as archive:
+            original = archive.read(entry)
+    helper = work / "SmmHeroMotionPatcher.java"
+    source = work / "motion-hero.class"
+    donor = work / "motion-donor.class"
+    output = work / "motion-patched-hero.class"
+    helper.write_text(AUTORUN_MOTION_HELPER, encoding="utf-8")
+    source.write_bytes(original)
+    donor.write_bytes(payload[owner])
+    try:
+        injector.run([
+            java, "--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
+            helper, source, donor, output,
+        ])
+    except injector.InjectError as exc:
+        injector.log("Optional Autorun motion skipped: " + str(exc))
+        return
+    if not output.is_file() or not output.read_bytes().startswith(injector.CLASS_MAGIC):
+        raise injector.InjectError("Autorun motion helper did not produce a valid Hero.class")
+    overlays[entry] = output.read_bytes()
+    injector.log("Autorun legacy Hero.act motion hook: OK")
+
+
 def build_ankh_payload(
     donor: zipfile.ZipFile,
     target_game_root: str,
+    motion_supported: bool = False,
 ) -> tuple[dict[str, bytes], dict[str, dict[str, bytes]]]:
     available = {
         name for name in donor.namelist()
         if name.startswith(FULL_SMM_CLASS_PREFIX) and name.endswith(".class")
     }
+    if not motion_supported:
+        available.discard(MOTION_ENTRY)
     root = injector.MOD_ANKH_ENTRY
     if root not in available:
         raise injector.InjectError("SMM donor JAR is missing ModAnkh")
@@ -1379,24 +1496,21 @@ def build_ankh_payload(
             "Missing ModAnkh dependency root(s): " + ", ".join(missing)
         )
 
-    optional_roots = {
-        "parry": "com/spd/mod/mechanics/ModParryRiposte.class",
-        "instant": "com/spd/mod/mechanics/ModInstantKill.class",
-        "force": "com/spd/mod/mechanics/ModForceHit.class",
-        "assassinate": "com/spd/mod/mechanics/ModAssassinate.class",
-        "enemy_surge": "com/spd/mod/mechanics/ModEnemySurge.class",
-    }
     optional_labels = {
         "parry": "Parry/Riposte",
         "instant": "Instant Kill",
         "force": "Force Hit",
         "assassinate": "Assassinate",
+        "autorun": "Autorun",
         "enemy_surge": "Enemy Surge",
     }
     optional_closures: dict[str, set[str]] = {}
-    for feature, optional_root in optional_roots.items():
+    for feature, optional_root in ANKH_OPTIONAL_ROOTS.items():
         if optional_root in available:
-            optional_closures[feature] = collect([optional_root])
+            roots = [optional_root]
+            if feature == "autorun" and MOTION_ENTRY in available:
+                roots.append(MOTION_ENTRY)
+            optional_closures[feature] = collect(roots)
         else:
             injector.log(
                 f"Optional {optional_labels[feature]} skipped: donor class is missing"
@@ -1438,6 +1552,7 @@ public class SmmBuffClickPatcher {
     static final boolean ENABLE_INSTANT = __ENABLE_INSTANT__;
     static final boolean ENABLE_FORCE = __ENABLE_FORCE__;
     static final boolean ENABLE_ASSASSINATE = __ENABLE_ASSASSINATE__;
+    static final boolean ENABLE_AUTORUN = __ENABLE_AUTORUN__;
     static final boolean ENABLE_ENEMY_SURGE = __ENABLE_ENEMY_SURGE__;
 
     static final String LAST_STAND = "com/spd/mod/mechanics/ModLastStand";
@@ -1445,6 +1560,7 @@ public class SmmBuffClickPatcher {
     static final String INSTANT_KILL = "com/spd/mod/mechanics/ModInstantKill";
     static final String FORCE_HIT = "com/spd/mod/mechanics/ModForceHit";
     static final String ASSASSINATE = "com/spd/mod/mechanics/ModAssassinate";
+    static final String AUTORUN = "com/spd/mod/mechanics/ModAutorun";
     static final String ENEMY_SURGE = "com/spd/mod/mechanics/ModEnemySurge";
 
     static final String INFO_HELPER = "smm$nativeInfo";
@@ -1464,6 +1580,7 @@ public class SmmBuffClickPatcher {
         if (ENABLE_INSTANT) result.put(INSTANT_KILL, "openInfo");
         if (ENABLE_FORCE) result.put(FORCE_HIT, "openInfo");
         if (ENABLE_ASSASSINATE) result.put(ASSASSINATE, "openInfo");
+        if (ENABLE_AUTORUN) result.put(AUTORUN, "openInfo");
         if (ENABLE_ENEMY_SURGE) result.put(ENEMY_SURGE, "openInfo");
         return result;
     }
@@ -2627,6 +2744,7 @@ def patch_buff_click_jar(
     instant: bool,
     force: bool,
     assassinate: bool,
+    autorun: bool,
     enemy_surge: bool,
 ) -> tuple[str, Path]:
     helper = work / "SmmBuffClickPatcher.java"
@@ -2639,6 +2757,7 @@ def patch_buff_click_jar(
         .replace("__ENABLE_INSTANT__", str(instant).lower())
         .replace("__ENABLE_FORCE__", str(force).lower())
         .replace("__ENABLE_ASSASSINATE__", str(assassinate).lower())
+        .replace("__ENABLE_AUTORUN__", str(autorun).lower())
         .replace("__ENABLE_ENEMY_SURGE__", str(enemy_surge).lower()),
         encoding="utf-8",
     )
@@ -2887,16 +3006,14 @@ def run_ankh_only(
             )
         )
         core_payload, optional_payloads = build_ankh_payload(
-            donor, target_game_root
+            donor, target_game_root, supports_autorun_motion(target, target_game_root)
         )
 
     raw_core_jar = work / "rebased-ankh-core-payload.jar"
     injector.write_helper_payload_jar(raw_core_jar, core_payload)
-    core_helper_tmp, core_payload = adapt_ankh_payload(
+    _, core_payload = adapt_ankh_payload(
         java, target, raw_core_jar, work, target_game_root
     )
-    core_helper = work / "adapted-ankh-core-payload.jar"
-    shutil.copy2(core_helper_tmp, core_helper)
 
     adapted_optional: dict[str, dict[str, bytes]] = {}
     feature_labels = {
@@ -2904,6 +3021,7 @@ def run_ankh_only(
         "instant": "Instant Kill",
         "force": "Force Hit",
         "assassinate": "Assassinate",
+        "autorun": "Autorun",
         "enemy_surge": "Enemy Surge",
     }
     for feature, feature_payload in optional_payloads.items():
@@ -2927,10 +3045,6 @@ def run_ankh_only(
     probe_payload_jar = work / "rebased-ankh-optional-probe.jar"
     injector.write_helper_payload_jar(probe_payload_jar, probe_payload)
 
-    injector.step("Adapting and validating donor ModAnkh against target JAR")
-    patched_modankh, patched_dungeon = _original_patch_classes(
-        java, target, core_helper, donor_modankh, work, target_game_root
-    )
     patched_wnd_use_item = patch_wnd_use_item_action_names(
         java, target, work, target_game_root
     )
@@ -2949,6 +3063,8 @@ def run_ankh_only(
     payload_features = set(enabled_features)
     if "assassinate" in adapted_optional:
         payload_features.add("assassinate")
+    if "autorun" in adapted_optional:
+        payload_features.add("autorun")
     if "enemy_surge" in adapted_optional:
         payload_features.add("enemy_surge")
 
@@ -2961,6 +3077,7 @@ def run_ankh_only(
         instant="instant" in payload_features,
         force="force" in payload_features,
         assassinate="assassinate" in payload_features,
+        autorun="autorun" in payload_features,
         enemy_surge="enemy_surge" in payload_features,
     )
     parry_overlay_classes = (
@@ -2972,6 +3089,27 @@ def run_ankh_only(
     payload = dict(core_payload)
     for feature in sorted(payload_features):
         payload.update(adapted_optional.get(feature, {}))
+
+    if "autorun" in payload_features:
+        patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+
+    initial_buffs = ["com/spd/mod/mechanics/ModLastStand.class"]
+    initial_buffs.extend(
+        root for feature, root in ANKH_OPTIONAL_ROOTS.items() if feature in payload_features
+    )
+    for root in initial_buffs:
+        if root not in payload:
+            raise injector.InjectError("Missing starting buff payload: " + root)
+    final_helper = work / "adapted-ankh-final-payload.jar"
+    injector.write_helper_payload_jar(final_helper, payload)
+    injector.step("Adapting donor ModAnkh and patching new hero buffs")
+    patched_modankh, patched_dungeon = _original_patch_classes(
+        java, target, final_helper, donor_modankh, work, target_game_root,
+        initial_buffs=[root.removesuffix(".class") for root in initial_buffs],
+    )
+    injector.log("New hero buffs: " + ", ".join(
+        root.rsplit("/", 1)[-1].removesuffix(".class") for root in initial_buffs
+    ))
 
     injector.step("Repacking target JAR")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -3031,7 +3169,7 @@ def print_help() -> None:
         "Inject SMM into an SPD-derived desktop JAR using smm-inject-donor.jar beside this script.\n\n"
         "modes:\n"
         "  default       inject the full supported SMM payload\n"
-        "  --ankh-only   inject ModAnkh + Last Stand/Tag core; add Parry/Riposte, Instant Kill, Force Hit, Assassinate, and Enemy Surge when compatible\n\n"
+        "  --ankh-only   inject ModAnkh + Last Stand/Tag core; add Parry/Riposte, Instant Kill, Force Hit, Assassinate, Autorun, and Enemy Surge when compatible\n\n"
         "options:\n"
         "  --out PATH    output JAR (default: <target>-SMM.jar or <target>-SMM-Ankh.jar)\n"
         "  --keep-work   keep temporary work files\n"
@@ -3078,7 +3216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     injector.log(
         "Injection mode: "
         + (
-            "ModAnkh only (core: Store + Loot + Console + Last Stand + Tag; optional: Parry/Riposte, Instant Kill, Force Hit, Assassinate, Enemy Surge)"
+            "ModAnkh only (core: Store + Loot + Console + Last Stand + Tag; optional: Parry/Riposte, Instant Kill, Force Hit, Assassinate, Autorun, Enemy Surge)"
             if parsed.ankh_only else "full SMM"
         )
     )
@@ -3115,11 +3253,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     zf.read(injector.MOD_ANKH_ENTRY), target_game_root
                 )
             )
+            motion_supported = supports_autorun_motion(target, target_game_root)
             payload_names = sorted(
                 name for name in zf.namelist()
                 if name.startswith(FULL_SMM_CLASS_PREFIX)
                 and name.endswith(".class")
                 and name != injector.MOD_ANKH_ENTRY
+                and (name != MOTION_ENTRY or motion_supported)
             )
             if not payload_names:
                 raise injector.InjectError("Donor JAR contains no SMM payload classes")
@@ -3152,11 +3292,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             instant=True,
             force=True,
             assassinate=True,
+            autorun=True,
             enemy_surge=True,
         )
         parry_overlay_classes = patch_parry_overlay_classes(
             java, target, work, target_game_root
         )
+        patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
 
         injector.step("Repacking target JAR")
         output.parent.mkdir(parents=True, exist_ok=True)
