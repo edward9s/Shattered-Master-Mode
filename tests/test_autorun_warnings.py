@@ -1,4 +1,4 @@
-"""Exercise native telegraphs with the actual Autorun controller and path."""
+"""Exercise native telegraphs and optional combat buffs with the actual controller and path."""
 import shutil
 import subprocess
 import tempfile
@@ -53,7 +53,14 @@ class AutorunWarningsTest(unittest.TestCase):
                     public boolean invulnerable;
                     public boolean isAlive() { return HP > 0; }
                     public boolean isInvulnerable(Class effect) { return invulnerable; }
-                    public int defenseSkill(Char c) { return 1; }
+                    public int evasion = 1;
+                    public int defenseSkill(Char c) { return evasion; }
+                    public java.util.List<@G.actors.buffs.Buff> buffs = new java.util.ArrayList<>();
+                    public <T extends @G.actors.buffs.Buff> java.util.List<T> buffs(Class<T> type) {
+                        java.util.List<T> result = new java.util.ArrayList<>();
+                        for (@G.actors.buffs.Buff b : buffs) if (type.isInstance(b)) result.add(type.cast(b));
+                        return result;
+                    }
                     public int attackSkill(Char c) { return 1; }
                     public boolean[] fieldOfView;
                     public static final int INFINITE_EVASION = 1000000;
@@ -79,7 +86,6 @@ class AutorunWarningsTest(unittest.TestCase):
                     public HeroAction curAction;
                     public float elapsed;
                     public final Belongings belongings = new Belongings();
-                    public List<Buff> buffs = new ArrayList<>();
                     public static class Belongings {
                         public boolean lostInventory() { return false; }
                         public List<Item> backpack = new ArrayList<>();
@@ -92,11 +98,6 @@ class AutorunWarningsTest(unittest.TestCase):
                     public boolean isCharmedBy(Char c) { return false; }
                     public boolean isImmune(Class c) { return true; }
                     public <T extends Buff> T buff(Class<T> type) { return null; }
-                    public <T extends Buff> List<T> buffs(Class<T> type) {
-                        List<T> result = new ArrayList<>();
-                        for (Buff b : buffs) if (type.isInstance(b)) result.add(type.cast(b));
-                        return result;
-                    }
                     public void search(boolean b) {}
                     public void spendAndNext(float t) { elapsed += t; }
                     public void next() {}
@@ -117,6 +118,22 @@ class AutorunWarningsTest(unittest.TestCase):
             g("actors.hero", "HeroAction", actions + "}")
             g("actors.buffs", "Buff", """
                 public class Buff {
+                    public enum buffType { POSITIVE }
+                    protected buffType type;
+                    protected boolean announced, revivePersists;
+                    protected @G.actors.Char target;
+                    protected static final float TICK = 1;
+                    public boolean attachTo(@G.actors.Char c) { target = c; c.buffs.add(this); return true; }
+                    public void detach() { target.buffs.remove(this); target = null; }
+                    public boolean act() { return true; }
+                    protected void spend(float n) {}
+                    public int icon() { return 0; }
+                    public String iconTextDisplay() { return ""; }
+                    public String name() { return ""; }
+                    public String desc() { return ""; }
+                    public void tintIcon(com.watabou.noosa.Image image) {}
+                    public void storeInBundle(@U.Bundle bundle) {}
+                    public void restoreFromBundle(@U.Bundle bundle) {}
                     public static <T extends Buff> void prolong(@G.actors.hero.Hero h, Class<T> t, float n) {
                         if (t == Levitation.class) h.flying = true;
                     }
@@ -228,7 +245,36 @@ class AutorunWarningsTest(unittest.TestCase):
                     public static void set(int p, int tile) { @G.Dungeon.level.map[p] = tile; }
                 }
             """)
-            g("scenes", "GameScene", "public class GameScene { public static void updateMap(int p) {} }")
+            g("scenes", "GameScene", "public class GameScene { public static void updateMap(int p) {} public static void show(Object wnd) {} }")
+            g("ui", "BuffIndicator", "public class BuffIndicator { public static void refreshHero() {} }")
+            add("com.watabou.noosa", "Image", "public class Image { public void hardlight(int color) {} }")
+            add(UTIL, "Bundle", """
+                public class Bundle {
+                    public void put(String key, boolean value) {}
+                    public boolean contains(String key) { return false; }
+                    public boolean getBoolean(String key) { return false; }
+                }
+            """)
+            add("com.spd.mod.journal", "WndForceHitInfo", "public class WndForceHitInfo { public WndForceHitInfo(@M.ModForceHit buff) {} }")
+            m("ModAttackObserver", "class ModAttackObserver { static void observe(@G.actors.Char a, @G.actors.Char d) {} }")
+            m("ModBuffIconCompat", "class ModBuffIconCompat { static int getFirst(String... names) { return 0; } }")
+            m("ModInstantKill", """
+                public class ModInstantKill {
+                    static boolean enabled;
+                    public static boolean forcedKillEnabled(@G.actors.Char c) {
+                        return enabled && ModForceHit.isForceHitEnabled(c);
+                    }
+                }
+            """)
+            g("actors.mobs.npcs", "VaultSentry", """
+                public class VaultSentry extends NPC {
+                    public VaultSentry() {
+                        alignment = Alignment.NEUTRAL;
+                        properties.add(Property.IMMOVABLE);
+                        invulnerable = true;
+                    }
+                }
+            """)
             g("utils", "GLog", "public class GLog { public static void i(String s) {} public static void w(String s) {} }")
             add(UTIL, "Callback", "public interface Callback { void call(); }")
             add(UTIL, "Random", "public class Random { public static int Int(int n) { return 0; } }")
@@ -345,7 +391,73 @@ class AutorunWarningsTest(unittest.TestCase):
                         public void strike(Char c, int p, Callback cb) { throw new AssertionError(); }
                     }
 
+                    static void forceHit() throws Exception {
+                        reset();
+                        Mob enemy = enemy(23); enemy.evasion = Char.INFINITE_EVASION;
+                        AutorunPath path = new AutorunPath(l);
+                        path.prepare(h);
+                        assert AutorunController.cannotFight(h, enemy) && path.dangerous(h.pos);
+                        assert new AutorunController().step(h, l, false, false); move(25);
+
+                        // Real ModForceHit: presence alone is not the policy;
+                        // read its current enabled state each decision.
+                        Class<?> type = Class.forName("@M.ModForceHit");
+                        Buff buff = (Buff) type.getConstructor().newInstance();
+                        assert buff.attachTo(h);
+                        java.lang.reflect.Method toggle = type.getMethod("toggleForceHit");
+                        java.lang.reflect.Method hit = type.getMethod("forceHitCheck", Char.class, Char.class);
+                        path.prepare(h);
+                        assert !AutorunController.cannotFight(h, enemy) && !path.dangerous(h.pos);
+                        assert (Boolean) hit.invoke(null, h, enemy);
+                        assert c.step(h, l, false, false); attack(enemy);
+                        toggle.invoke(buff);
+                        path.prepare(h);
+                        assert AutorunController.cannotFight(h, enemy) && path.dangerous(h.pos);
+                        assert c.step(h, l, false, false); move(25);
+                        toggle.invoke(buff);
+                        assert c.step(h, l, false, false); attack(enemy);
+
+                        // Infinite evasion and native invulnerability are distinct.
+                        enemy.invulnerable = true;
+                        path.prepare(h);
+                        assert AutorunController.cannotFight(h, enemy) && path.dangerous(h.pos);
+                        assert !(Boolean) hit.invoke(null, h, enemy);
+                        assert new AutorunController().step(h, l, false, false); move(25);
+                        enemy.invulnerable = false;
+                        buff.detach();
+                        assert AutorunController.cannotFight(h, enemy);
+
+                        // Force Hit by itself must not make a passive device safe.
+                        reset();
+                        buff = (Buff) type.getConstructor().newInstance(); assert buff.attachTo(h);
+                        Mob device = new @G.actors.mobs.npcs.NPC();
+                        device.pos = 23; device.alignment = Char.Alignment.NEUTRAL;
+                        device.properties.add(Char.Property.IMMOVABLE);
+                        device.evasion = Char.INFINITE_EVASION;
+                        device.fieldOfView = new boolean[l.length()]; device.fieldOfView[h.pos] = true;
+                        l.map[h.pos] = Terrain.EMPTY_SP; l.mobs.add(device);
+                        path = new AutorunPath(l); path.prepare(h);
+                        assert AutorunController.cannotFight(h, device) && path.dangerous(h.pos);
+
+                        // Preserve the separate dual-buff sentry execution policy.
+                        l.mobs.clear();
+                        Mob sentry = new @G.actors.mobs.npcs.VaultSentry();
+                        sentry.pos = 23; l.mobs.add(sentry);
+                        assert AutorunController.cannotFight(h, sentry);
+                        ModInstantKill.enabled = true;
+                        assert !AutorunController.cannotFight(h, sentry);
+                        assert new AutorunController().step(h, l, false, false); attack(sentry);
+                        ModInstantKill.enabled = false;
+                    }
+
                     public static void main(String[] args) throws Exception {
+                        if (args[0].equals("force_hit")) { forceHit(); return; }
+                        if (args[0].equals("no_force_hit")) {
+                            reset(); Mob enemy = enemy(23); enemy.evasion = Char.INFINITE_EVASION;
+                            assert AutorunController.cannotFight(h, enemy);
+                            assert c.step(h, l, false, false); move(25);
+                            return;
+                        }
                         if (!args[0].equals("modern")) {
                             assert !AutorunWarnings.available();
                             reset(); Mob enemy = enemy(25);
@@ -431,7 +543,7 @@ class AutorunWarningsTest(unittest.TestCase):
             """)
             actual = ROOT / "core/src/main/java/com/spd/mod/mechanics"
             files.extend(actual / (name + ".java") for name in (
-                "AutorunWarnings", "AutorunPath", "AutorunController", "AutorunKeys", "ModAutoAttack",
+                "AutorunWarnings", "AutorunPath", "AutorunController", "AutorunKeys", "ModAutoAttack", "ModForceHit",
             ))
             compiled = work / "classes"
             subprocess.run([*javac, "-d", compiled, *files], check=True)
@@ -442,6 +554,7 @@ class AutorunWarningsTest(unittest.TestCase):
                                     MOD + ".WarningFixture", variant], check=True, timeout=20)
 
             run("modern")
+            run("force_hit")
             # Replace only the target marker ABI; the payload class files stay unchanged.
             marker.write_text(marker.read_text().replace("private float time", "private double time"))
             subprocess.run([*javac, "-cp", compiled, "-d", compiled, marker], check=True)
@@ -451,6 +564,9 @@ class AutorunWarningsTest(unittest.TestCase):
             run("legacy")
             (compiled / GAME.replace(".", "/") / "effects/TargetedCell.class").unlink()
             run("absent")
+            # No Force Hit in a narrow injection: Autorun remains independent.
+            (compiled / MOD.replace(".", "/") / "ModForceHit.class").unlink()
+            run("no_force_hit")
 
 
 if __name__ == "__main__":

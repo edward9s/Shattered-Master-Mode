@@ -904,9 +904,7 @@ final class AutorunController implements Callback {
         for (Mob mob : level.mobs) {
             boolean mimic = mimic(mob);
             boolean sentry = executableSentry(hero, mob);
-            if ((!sentry && mob.alignment != Char.Alignment.ENEMY
-                    && !(mimic && mob.alignment == Char.Alignment.NEUTRAL))
-                    || (!sentry && mob instanceof NPC) || !mob.isAlive()
+            if ((!sentry && !ordinaryHostile(mob)) || !mob.isAlive()
                     || !level.heroFOV[mob.pos] || mob.invisible > 0
                     || (!emergency && !sentry && !mimic && mob.state == mob.SLEEPING)
                     || hero.isCharmedBy(mob) || (emergency && !hero.canAttack(mob))
@@ -933,8 +931,54 @@ final class AutorunController implements Callback {
         return false;
     }
 
-    private static boolean executionResolved;
-    private static java.lang.reflect.Method executionEnabled;
+    private static boolean ordinaryHostile(Mob mob) {
+        return !(mob instanceof NPC) && (mob.alignment == Char.Alignment.ENEMY
+                || (mob.alignment == Char.Alignment.NEUTRAL && mimic(mob)));
+    }
+
+    private static final CombatEffect FORCE_HIT = new CombatEffect("ModForceHit", "isForceHitEnabled");
+    private static final CombatEffect FORCED_KILL = new CombatEffect("ModInstantKill", "forcedKillEnabled");
+
+    // Optional combat buffs must not become hard dependencies of Autorun's
+    // injection closure. Cache only the API, never the live toggle state.
+    private static final class CombatEffect {
+        private final String typeName, methodName;
+        private boolean resolved;
+        private java.lang.reflect.Method method;
+
+        CombatEffect(String typeName, String methodName) {
+            this.typeName = typeName;
+            this.methodName = methodName;
+        }
+
+        synchronized boolean enabled(Hero hero) {
+            if (!resolved) {
+                resolved = true;
+                try {
+                    String name = AutorunController.class.getName();
+                    Class<?> type = Class.forName(name.substring(0, name.lastIndexOf('.') + 1)
+                            + typeName, false, AutorunController.class.getClassLoader());
+                    java.lang.reflect.Method found = type.getMethod(methodName, Char.class);
+                    if (found.getReturnType() != boolean.class
+                            || !java.lang.reflect.Modifier.isStatic(found.getModifiers()))
+                        throw new NoSuchMethodException(methodName);
+                    method = found;
+                } catch (ClassNotFoundException absent) {
+                    // Each combat buff is independently optional.
+                } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                    GLog.w("Autorun " + typeName + " capability unavailable: " + e);
+                }
+            }
+            if (method == null) return false;
+            try {
+                return Boolean.TRUE.equals(method.invoke(null, hero));
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                method = null;
+                GLog.w("Autorun " + typeName + " capability disabled: " + e);
+                return false;
+            }
+        }
+    }
 
     // Neutral NPCs are normally never targets. Recognize only the two
     // known hostile sentry families, without linking fork-specific classes.
@@ -957,37 +1001,18 @@ final class AutorunController implements Callback {
         return sentry && forcedKillEnabled(hero);
     }
 
-    private static synchronized boolean forcedKillEnabled(Hero hero) {
-        if (!executionResolved) {
-            executionResolved = true;
-            try {
-                String name = AutorunController.class.getName();
-                Class<?> type = Class.forName(name.substring(0, name.lastIndexOf('.') + 1)
-                        + "ModInstantKill", false, AutorunController.class.getClassLoader());
-                java.lang.reflect.Method method = type.getMethod("forcedKillEnabled", Char.class);
-                if (method.getReturnType() != boolean.class
-                        || !java.lang.reflect.Modifier.isStatic(method.getModifiers()))
-                    throw new NoSuchMethodException("forcedKillEnabled");
-                executionEnabled = method;
-            } catch (ClassNotFoundException absent) {
-                // Instant Kill is independently optional.
-            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-                GLog.w("Autorun execution capability unavailable: " + e);
-            }
-        }
-        if (executionEnabled == null) return false;
-        try {
-            return Boolean.TRUE.equals(executionEnabled.invoke(null, hero));
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            executionEnabled = null;
-            GLog.w("Autorun execution capability disabled: " + e);
-            return false;
-        }
+    private static boolean forcedKillEnabled(Hero hero) {
+        return FORCED_KILL.enabled(hero);
     }
 
     static boolean cannotFight(Hero hero, Mob mob) {
-        return !executableSentry(hero, mob) && (mob.isInvulnerable(hero.getClass())
-                || mob.defenseSkill(hero) >= Char.INFINITE_EVASION);
+        if (executableSentry(hero, mob)) return false;
+        if (mob.isInvulnerable(hero.getClass())) return true;
+        // Force Hit bypasses native evasion, not invulnerability. Only apply
+        // it to enemies we can actually target; passive NPC hazards remain
+        // dangerous unless the separate execution policy permits them.
+        return mob.defenseSkill(hero) >= Char.INFINITE_EVASION
+                && (!ordinaryHostile(mob) || !FORCE_HIT.enabled(hero));
     }
 
     private boolean move(Hero hero, int goal) {
