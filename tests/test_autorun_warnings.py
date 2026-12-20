@@ -195,9 +195,11 @@ class AutorunWarningsTest(unittest.TestCase):
             add(UTIL, "SparseArray", """
                 public class SparseArray<T> extends java.util.HashMap<Integer,T> {
                     public boolean requireLock;
+                    public int valueListReads;
                     public T get(int p, T fallback) { return getOrDefault(p, fallback); }
                     public java.util.List<T> valueList() {
                         if (requireLock && !Thread.holdsLock(this)) throw new AssertionError("unsynchronized warning read");
+                        valueListReads++;
                         return new java.util.ArrayList<>(values());
                     }
                 }
@@ -211,7 +213,7 @@ class AutorunWarningsTest(unittest.TestCase):
                 import @G.levels.features.LevelTransition;
                 import @U.SparseArray;
                 public class Level {
-                    public boolean locked;
+                    public boolean locked, noTransitions;
                     public boolean[] heroFOV = new boolean[49], visited = heroFOV.clone(),
                             mapped = heroFOV.clone(), pit = heroFOV.clone(), avoid = heroFOV.clone(),
                             passable = heroFOV.clone(), solid = heroFOV.clone();
@@ -236,7 +238,7 @@ class AutorunWarningsTest(unittest.TestCase):
                     public int exit() { return 25; }
                     public int entrance() { return 23; }
                     public LevelTransition getTransition(int p) {
-                        if (p != 23 && p != 25) return null;
+                        if (noTransitions || (p != 23 && p != 25)) return null;
                         LevelTransition t = new LevelTransition();
                         t.type = p == 23 ? LevelTransition.Type.REGULAR_ENTRANCE : LevelTransition.Type.REGULAR_EXIT;
                         t.destDepth = p == 23 ? 1 : 3;
@@ -450,6 +452,78 @@ class AutorunWarningsTest(unittest.TestCase):
                         ModInstantKill.enabled = false;
                     }
 
+                    static void corridor() throws Exception {
+                        reset(); l.noTransitions = true; h.pos = 22; loot(26);
+                        assert c.step(h, l, false, false); move(23);
+                        // Simulate the ordinary Hero.act movement and ready state.
+                        assert c.continueMotion(h, l, false);
+                        h.pos = 23; h.ready = false;
+                    }
+
+                    static void motion() throws Exception {
+                        corridor();
+                        int scans = l.traps.valueListReads;
+                        // Changing unrelated terrain, FOV and mapping must not
+                        // return to ready() or rebuild the floor-wide hazard state.
+                        l.floor(8); l.visited[8] = false; l.mapped[9] = true;
+                        l.visited[24] = false; // visible, though not visited
+                        assert c.continueMotion(h, l, false); move(24);
+                        h.pos = 24;
+                        l.visited[25] = false; l.heroFOV[25] = false; l.mapped[25] = true;
+                        assert c.continueMotion(h, l, false); move(25);
+                        h.pos = 25;
+                        assert c.continueMotion(h, l, false); move(26);
+                        h.pos = 26;
+                        assert !c.continueMotion(h, l, false);
+                        assert l.traps.valueListReads == scans : "full-floor hazard scan during continuation";
+                        assert c.step(h, l, false, false);
+                        assert h.curAction instanceof HeroAction.PickUp && h.curAction.dst == 26;
+
+                        // A local invalidation must still stop before the next tile.
+                        for (int scenario = 0; scenario < 12; scenario++) {
+                            corridor();
+                            switch (scenario) {
+                                case 0: l.pit[24] = true; break;
+                                case 1: l.traps.put(24, new @G.levels.traps.Trap()); break;
+                                case 2: l.traps.put(23, new @G.levels.traps.Trap()); break;
+                                case 3: enemy(25); break;
+                                case 4: enemy(24).alignment = Char.Alignment.ALLY; break;
+                                case 5: loot(22); l.heaps.get(22).items.addFirst(new @G.items.keys.GoldenKey(2)); break;
+                                case 6:
+                                    if (!AutorunWarnings.available()) continue;
+                                    mark(24, 12); break;
+                                case 7: l.map[24] = Terrain.LOCKED_DOOR; break;
+                                case 8: l.visited[24] = false; l.heroFOV[24] = false; l.mapped[24] = false; break;
+                                case 9:
+                                    @G.actors.blobs.ToxicGas gas = new @G.actors.blobs.ToxicGas();
+                                    gas.cur = new int[l.length()]; gas.cur[24] = 1;
+                                    l.blobs.put(gas.getClass(), gas); break;
+                                case 10: l.map[17] = Terrain.SECRET_DOOR; break;
+                                case 11: l.heaps.get(26).items.addFirst(new Item()); break;
+                            }
+                            assert !c.continueMotion(h, l, false) : "motion failed to stop: " + scenario;
+                            move(23);
+                        }
+                        // A passive device threatening the special floor still
+                        // uses the full danger calculation.
+                        corridor();
+                        l.map[24] = Terrain.EMPTY_SP;
+                        Mob device = new @G.actors.mobs.npcs.NPC();
+                        device.pos = 8; device.alignment = Char.Alignment.NEUTRAL;
+                        device.properties.add(Char.Property.IMMOVABLE);
+                        device.invulnerable = true;
+                        device.fieldOfView = new boolean[l.length()]; device.fieldOfView[24] = true;
+                        l.mobs.add(device);
+                        assert !c.continueMotion(h, l, false);
+
+                        // An interrupted route can resume through the ordinary
+                        // controller even after an unrelated map change.
+                        corridor();
+                        l.floor(8); l.visited[8] = false;
+                        h.curAction = null; h.ready = true;
+                        assert c.step(h, l, false, false); move(24);
+                    }
+
                     public static void main(String[] args) throws Exception {
                         if (args[0].equals("force_hit")) { forceHit(); return; }
                         if (args[0].equals("no_force_hit")) {
@@ -460,12 +534,14 @@ class AutorunWarningsTest(unittest.TestCase):
                         }
                         if (!args[0].equals("modern")) {
                             assert !AutorunWarnings.available();
+                            motion();
                             reset(); Mob enemy = enemy(25);
                             assert c.step(h, l, true, false); attack(enemy);
                             return;
                         }
                         marker = Class.forName("@G.effects.TargetedCell");
                         assert AutorunWarnings.available();
+                        motion();
                         reset();
                         mark(24, 10); mark(25, 12); mark(-1, 20); mark(999, 20);
                         AutorunPath path = new AutorunPath(l);

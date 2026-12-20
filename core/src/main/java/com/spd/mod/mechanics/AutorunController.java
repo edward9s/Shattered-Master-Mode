@@ -378,26 +378,29 @@ final class AutorunController implements Callback {
                 || (clear && hero.belongings.getItem(Amulet.class) != null) != routeReturning)
             return false;
 
-        path.prepare(hero);
-        // The native FOV refresh follows this hook. Only travel across already
-        // visited floor, and yield to any visible or nearby combat target or
-        // threat. Native new-enemy detection still
-        // interrupts the replacement Move normally.
+        // Return to the full controller at an interaction tile. Otherwise
+        // validate only the live next step, mobs and loot priority.
+        if (level.heaps.get(hero.pos, null) != null || level.getTransition(hero.pos) != null)
+            return false;
+        int cell = path.motionStep(hero);
+        if (cell < 0 || level.getTransition(cell) != null) return false;
+        // Native FOV refresh follows this hook and can still interrupt a Move.
         for (Mob mob : level.mobs) {
-            if (mob.isAlive() && (mob.alignment == Char.Alignment.ENEMY
+            if (mob.pos == cell || (mob.isAlive() && (mob.alignment == Char.Alignment.ENEMY
                     || (mob.alignment == Char.Alignment.NEUTRAL && mimic(mob))
                     || executableSentry(hero, mob))
-                    && (level.heroFOV[mob.pos] || level.distance(hero.pos, mob.pos) <= 2))
+                    && (level.heroFOV[mob.pos] || level.distance(hero.pos, mob.pos) <= 2)))
                 return false;
         }
         keys.reset();
         if (!unchangedLoot(hero, level)) return false;
-        int cell = path.motionStep(hero.pos);
-        if (cell < 0 || level.heaps.get(hero.pos, null) != null
-                || level.heaps.get(cell, null) != null
-                || level.getTransition(hero.pos) != null || level.getTransition(cell) != null)
-            return false;
-        path.consumeMotionStep();
+        Heap heap = level.heaps.get(cell, null);
+        // It is safe to arrive at the selected ordinary loot pile directly;
+        // the next turn will return to the controller for native PickUp.
+        // Containers and incidental heaps still require a full decision.
+        if (heap != null && (cell != destination || heap.type != Heap.Type.HEAP
+                || heap.peek() != routeItem)) return false;
+        path.consumeMotionStep(hero.pos);
         path.surveyed[hero.pos] = true;
         from = hero.pos;
         next = cell;

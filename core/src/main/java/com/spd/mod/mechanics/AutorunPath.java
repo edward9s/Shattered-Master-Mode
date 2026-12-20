@@ -32,8 +32,6 @@ final class AutorunPath {
     private boolean hasBlobs;
     private boolean allowTraps;
     private boolean hasTraps;
-    private final int[] terrainSnapshot;
-    private final boolean[] visitedSnapshot, mappedSnapshot;
     private int remaining;
     int doorCount;
     final boolean[] surveyed;
@@ -80,9 +78,6 @@ final class AutorunPath {
         edges = new boolean[n];
         doors = new int[n];
         stands = new int[n];
-        terrainSnapshot = new int[n];
-        visitedSnapshot = new boolean[n];
-        mappedSnapshot = new boolean[n];
         surveyed = new boolean[n];
         blocked = new boolean[n];
         blockedTerrain = new int[n];
@@ -119,7 +114,7 @@ final class AutorunPath {
         Arrays.fill(occupied, false);
         threats.clear();
         for (Blob blob : level.blobs.values()) {
-            if ((blob instanceof Fire || protectedBlob(blob)) && blob.cur != null) {
+            if (hazardBlob(blob)) {
                 hazards.add(blob);
                 if (protectedBlob(blob) && blob.volume > 0) hasBlobs = true;
             }
@@ -157,17 +152,22 @@ final class AutorunPath {
             }
         }
         if (!mobileDanger) evadeGoal = -1;
-        if (lastPosition >= 0 && hero.pos != lastPosition) progress++;
-        lastPosition = hero.pos;
+        recordPosition(hero.pos);
         for (int cell = 0; cell < blocked.length; cell++) {
             if (blocked[cell] && (blockedTerrain[cell] != level.map[cell]
                     || blockedOccupied[cell] != occupied[cell] || blockedFlags[cell] != cellFlags(cell)
                     || wasRooted != hero.rooted || progress - blockedAt[cell] >= 8)) {
+                // The cached route excluded this blocked cell when planned.
+                // Making it usable again does not invalidate the chosen route.
                 blocked[cell] = false;
-                discardRoute();
             }
         }
         wasRooted = hero.rooted;
+    }
+
+    private void recordPosition(int cell) {
+        if (lastPosition >= 0 && cell != lastPosition) progress++;
+        lastPosition = cell;
     }
 
     void failed(int cell) {
@@ -191,6 +191,10 @@ final class AutorunPath {
                 | (level.pit[cell] ? 4 : 0) | (level.solid[cell] ? 8 : 0)
                 | (hazard(cell) ? 16 : 0) | (danger[cell] ? 32 : 0)
                 | (level.plants.get(cell, null) != null ? 64 : 0);
+    }
+
+    private static boolean hazardBlob(Blob blob) {
+        return (blob instanceof Fire || protectedBlob(blob)) && blob.cur != null;
     }
 
     private static boolean protectedBlob(Blob blob) {
@@ -508,11 +512,6 @@ final class AutorunPath {
         if (start == goal || !reached(goal)) throw new IllegalArgumentException("Invalid route");
         remaining = 0;
         for (int p = goal; p != start; p = parent[p]) cells[remaining++] = p;
-        if (remaining > 1) {
-            System.arraycopy(level.map, 0, terrainSnapshot, 0, parent.length);
-            System.arraycopy(level.visited, 0, visitedSnapshot, 0, parent.length);
-            System.arraycopy(level.mapped, 0, mappedSnapshot, 0, parent.length);
-        }
         return cells[--remaining];
     }
 
@@ -531,41 +530,54 @@ final class AutorunPath {
         return -1;
     }
 
-    // Continuations must be ordinary, previously visited floor with no
-    // hazards or hidden-door search pending. The native path remains authoritative.
-    int motionStep(int start) {
-        if (remaining == 0 || allowBlobs || allowTraps || !motionFloor(start)
-                || !Arrays.equals(terrainSnapshot, level.map)
-                || !Arrays.equals(mappedSnapshot, level.mapped)) return -1;
+    // Fast continuation only checks live state at the current and next
+    // cells, rather than rebuilding floor-wide hazard, occupancy and blocked
+    // maps. The controller checks mobs and loot before consuming the step.
+    int motionStep(Hero hero) {
+        int start = hero.pos;
+        if (remaining == 0 || allowBlobs || allowTraps || !motionFloor(start)) return -1;
         int cell = cells[remaining - 1];
-        return level.distance(start, cell) == 1 && motionFloor(cell) && !occupied[cell]
-                && !blocked[cell] && (searched[start] || !adjacentSecret(start))
-                && (searched[cell] || !adjacentSecret(cell)) ? cell : -1;
+        if (level.distance(start, cell) != 1 || blocked[cell] || !motionFloor(cell)
+                || (!searched[start] && adjacentSecret(start))
+                || (!searched[cell] && adjacentSecret(cell))) return -1;
+
+        // Native passive devices may threaten special floors from a distance.
+        // Keep their full native danger calculation on these tiles.
+        if (level.map[start] == EMPTY_SP || level.map[cell] == EMPTY_SP) {
+            prepare(hero);
+            if (!safeTerrain(start) || !safeTerrain(cell) || blocked[cell]) return -1;
+        } else {
+            AutorunWarnings.read(warned);
+            if (warned[start] || warned[cell]) return -1;
+            for (Blob blob : level.blobs.values()) {
+                if (hazardBlob(blob) && (blob.cur[start] > 0 || blob.cur[cell] > 0)) return -1;
+            }
+        }
+        return cell;
     }
 
-    // The current and next cells were just revalidated. Expanding native
-    // visited/FOV during travel is normal and need not restart the animation.
-    void consumeMotionStep() {
+    void consumeMotionStep(int start) {
+        recordPosition(start);
         remaining--;
     }
 
     private boolean motionFloor(int cell) {
-        return level.visited[cell] && level.passable[cell] && !level.solid[cell]
-                && !level.avoid[cell] && safeTerrain(cell) && !hazard(cell) && !locked(cell)
+        return known(cell) && level.passable[cell] && !level.solid[cell]
+                && !level.avoid[cell] && !level.pit[cell] && !trapped(cell) && !locked(cell)
                 && level.plants.get(cell, null) == null
                 && level.map[cell] != HIGH_GRASS && level.map[cell] != FURROWED_GRASS;
     }
 
+    // Ordinary decisions may resume the same route after FOV, mapping or
+    // unrelated terrain changes, provided the next step remains legal.
     int resume(int start) {
-        if (remaining == 0) return -1;
-        int p = cells[remaining-1];
-        if (level.distance(start, p) != 1 || blocked[p] || !safe(p)
-                || !Arrays.equals(terrainSnapshot, level.map)
-                || !Arrays.equals(visitedSnapshot, level.visited)
-                || !Arrays.equals(mappedSnapshot, level.mapped)) return -1;
-        for (Mob mob : level.mobs) if (mob.pos == p) return -1;
+        if (remaining == 0 || (!searched[start] && adjacentSecret(start))) return -1;
+        int cell = cells[remaining - 1];
+        if (level.distance(start, cell) != 1 || blocked[cell] || locked(cell)
+                || level.solid[cell] || !safe(cell)) return -1;
+        for (Mob mob : level.mobs) if (mob.pos == cell) return -1;
         remaining--;
-        return p;
+        return cell;
     }
 
     AutorunKeys.Kind key(int p) {
