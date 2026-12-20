@@ -5,7 +5,6 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Invulnerability;
-import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.ShieldBuff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.effects.SpellSprite;
 import com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfHealing;
@@ -24,19 +23,16 @@ import java.lang.reflect.Method;
 /**
  * Permanent Master Mode survival buff with built-in Loot storage and UI.
  *
- * The hero's injected die entry intercepts death before native cleanup and
- * recovers like a blessed Ankh: restore 25% HP, cure ailments, grant temporary
- * invulnerability, and play the blessed-Ankh recovery effects.
- *
- * A hidden ShieldBuff hook remains only for non-hero bearers. It limits lethal
- * shield-handled damage to 1 HP and schedules the same recovery. Any living
- * bearer reaching exactly 1 HP also recovers.
+ * The injected Char.damage death dispatch and Hero.die entry intercept death
+ * before native death methods run. Recovery restores 25% HP, cures ailments,
+ * grants temporary invulnerability, and plays the blessed-Ankh effects.
+ * Any living bearer reaching exactly 1 HP also recovers.
  *
  * When attached to the Hero, the same buff also owns shared Loot storage.
  * Binary injectors patch the target BuffIndicator so tapping this buff opens the
  * Loot / Put / Take / Console panel. Full SMM may also expose an optional edge Tag.
  *
- * The hero death guard works even for damage which bypasses shields.
+ * The death guards also work for damage which bypasses shields.
  */
 public class ModLastStand extends Buff {
 
@@ -83,16 +79,6 @@ public class ModLastStand extends Buff {
         }
         for (ModLastStand lastStand : ch.buffs(ModLastStand.class)) {
             return lastStand;
-        }
-        return null;
-    }
-
-    private static LethalShieldHook findHook(Char ch) {
-        if (ch == null) {
-            return null;
-        }
-        for (LethalShieldHook hook : ch.buffs(LethalShieldHook.class)) {
-            return hook;
         }
         return null;
     }
@@ -172,25 +158,9 @@ public class ModLastStand extends Buff {
         }
     }
 
-    private void ensureLethalHook() {
-        if (target != null && findHook(target) == null) {
-            LethalShieldHook.attachRuntime(target);
-        }
-    }
-
-    private void armRecovery() {
-        if (target == null || !target.isAlive()) {
-            return;
-        }
-
-        // Schedule recovery to happen as soon as actors can run again, after
-        // the lethal hit has been limited to leave the target at 1 HP.
-        scheduleNow();
-    }
-
-    /** Called before native Hero.die() performs any death or inventory cleanup. */
-    public static boolean preventDeath(Hero hero) {
-        ModLastStand stand = find(hero);
+    /** Called before native death methods perform cleanup or other side effects. */
+    public static boolean preventDeath(Char target) {
+        ModLastStand stand = find(target);
         if (stand == null) return false;
         stand.recover();
         return true;
@@ -212,9 +182,6 @@ public class ModLastStand extends Buff {
 
     @Override
     public boolean act() {
-        // Heroes use the injected death entry, without a synthetic shield.
-        // Other bearers retain their original shield-based protection.
-        if (!(target instanceof Hero)) ensureLethalHook();
         ensureOptionalTag();
 
         if (target != null && target.isAlive() && target.HP == 1) {
@@ -229,7 +196,7 @@ public class ModLastStand extends Buff {
     public void detach() {
         if (target instanceof Hero && target.HP > 0 && isAttached()) {
             // A live detach is unusual outside an explicit user removal.
-            // Log the caller before touching the stored loot or shield hook.
+            // Log the caller before touching the stored loot.
             new Throwable("SMM Last Stand detached while alive (HP="
                     + target.HP + "/" + target.HT + ")").printStackTrace();
         }
@@ -237,9 +204,6 @@ public class ModLastStand extends Buff {
             Hero hero = (Hero) target;
             storage.reclaimPending(hero);
             storage.dump(hero);
-        }
-        if (target != null) {
-            Buff.detach(target, LethalShieldHook.class);
         }
         super.detach();
         BuffIndicator.refreshHero();
@@ -275,8 +239,8 @@ public class ModLastStand extends Buff {
 
     @Override
     public String desc() {
-        return "Intercepts hero death before native cleanup. For other bearers, prevents lethal damage "
-                + "handled by normal shielding. Restores 25% HP, cures ailments, and grants blessed-Ankh invulnerability. "
+        return "Prevents death through normal damage and direct hero death. "
+                + "Restores 25% HP, cures ailments, and grants blessed-Ankh invulnerability. "
                 + "Tap to open Loot storage."
                 + "\n\nSMM v" + ModVersion.VERSION;
     }
@@ -296,70 +260,6 @@ public class ModLastStand extends Buff {
         } else {
             // Old Last Stand saves predate Loot storage; treat a missing payload as empty storage.
             storage = new ModLootStorage();
-        }
-    }
-
-    /** Hidden ShieldBuff bridge; restored copies refuse to attach. */
-    public static class LethalShieldHook extends ShieldBuff {
-
-        private boolean restoredFromBundle;
-
-        {
-            try {
-                Field field = ShieldBuff.class.getDeclaredField("shieldUsePriority");
-                field.setAccessible(true);
-                field.setInt(this, -1000);
-            } catch (ReflectiveOperationException | SecurityException ignored) {
-                // Older forks such as RKA do not expose shield-use priority.
-            }
-        }
-
-        static void attachRuntime(Char target) {
-            new LethalShieldHook().attachTo(target);
-        }
-
-        @Override
-        public boolean attachTo(Char target) {
-            if (restoredFromBundle) {
-                restoredFromBundle = false;
-                return false;
-            }
-            return super.attachTo(target);
-        }
-
-        @Override
-        public void restoreFromBundle(Bundle bundle) {
-            super.restoreFromBundle(bundle);
-            restoredFromBundle = true;
-        }
-
-        @Override
-        public int shielding() {
-            return target != null
-                    && target.isAlive()
-                    && ModLastStand.find(target) != null
-                    ? 1
-                    : 0;
-        }
-
-        @Override
-        public int absorbDamage(int dmg) {
-            ModLastStand lastStand = ModLastStand.find(target);
-
-            if (lastStand == null
-                    || !target.isAlive()
-                    || target.HP <= 0
-                    || dmg < target.HP) {
-                return dmg;
-            }
-
-            lastStand.armRecovery();
-            return Math.max(0, target.HP - 1);
-        }
-
-        @Override
-        public int icon() {
-            return ModBuffIconCompat.get("NONE");
         }
     }
 }

@@ -60,6 +60,9 @@ public class Char {{
         return "dodge";
     }}
     public void damage(int damage, Object src) {{
+        if (damage > 0) die(src);
+    }}
+    public void die(Object src) {{
     }}
 }}
 """,
@@ -219,6 +222,10 @@ public class BuffIndicator {{
         self.assertLess(hero.index(death_guard), hero.index('System.out.println("native death")'))
         for source in (eye, boss, char, unrelated):
             self.assertNotIn(death_guard, source)
+        damage_guard = "if (!com.spd.mod.mechanics.ModLastStand.preventDeath(this)) die(src);"
+        self.assertEqual(char.count(damage_guard), 1)
+        for source in (hero, eye, boss, unrelated):
+            self.assertNotIn(damage_guard, source)
         self.assertEqual(1, eye.count(marker))
         self.assertEqual(1, boss.count(marker))
         self.assertEqual(1, char.count(marker))
@@ -275,6 +282,12 @@ public class BuffIndicator {{
             java = self._run(pathlib.Path(tmp), legacy_hit=True)
             self._assert_direct_damage_scope(java)
             self._assert_instant_kill_completion_scope(java)
+
+    def test_last_stand_uses_shared_damage_dispatch_and_hero_entry(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                java = self._run(pathlib.Path(tmp), legacy_hit=legacy)
+                self._assert_direct_damage_scope(java)
 
     def test_structural_source_hit_fallback_matches_binary_strategy(self):
         with tempfile.TemporaryDirectory() as tmp:

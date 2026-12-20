@@ -1199,10 +1199,10 @@ def patch_autorun_motion(text: str, hero_descriptor: str) -> str:
     return text[:start] + block + text[end:]
 
 
-def patch_last_stand_death(text: str, hero_descriptor: str) -> str:
+def patch_last_stand_death(text: str, char_descriptor: str) -> str:
     """Intercept known Hero.die entries before native death side effects."""
     hero = injector.SmaliClass.from_text(Path("Hero.smali"), text)
-    hook = f"Lcom/spd/mod/mechanics/ModLastStand;->preventDeath({hero_descriptor})Z"
+    hook = f"Lcom/spd/mod/mechanics/ModLastStand;->preventDeath({char_descriptor})Z"
     count = 0
     for proto in ("(Ljava/lang/Object;)V", "()V"):
         flags = hero.methods.get(("die", proto))
@@ -1239,25 +1239,73 @@ def patch_last_stand_death(text: str, hero_descriptor: str) -> str:
     return text
 
 
+def patch_last_stand_damage(text: str, char_descriptor: str) -> str:
+    """Guard Char.damage's virtual death dispatch without changing its registers."""
+    char = injector.SmaliClass.from_text(Path("Char.smali"), text)
+    bridge = "smm$lastStandDeath"
+    if any(name == bridge for name, _ in char.methods):
+        raise injector.InjectError("Char already contains Last Stand death bridge")
+    used = set()
+    pattern = re.compile(
+        r"(?m)^([ \t]*)invoke-virtual(/range)?(\s+\{[^}]+\},[ \t]*)"
+        + re.escape(char_descriptor) + r"->die(\(Ljava/lang/Object;\)V|\(\)V)(?=[ \t]*(?:#.*)?$)"
+    )
+    for (name, proto), flags in char.methods.items():
+        if name != "damage" or flags.intersection({"static", "abstract", "native"}):
+            continue
+        start, end, block = injector.method_block(text, name, proto)
+
+        def replace(match):
+            death_proto = match.group(4)
+            used.add(death_proto)
+            return (match.group(1) + "invoke-static" + (match.group(2) or "")
+                    + match.group(3) + char_descriptor + "->" + bridge
+                    + "(" + char_descriptor + death_proto[1:])
+
+        text = text[:start] + pattern.sub(replace, block) + text[end:]
+    if not used:
+        raise injector.InjectError("Target Char.damage has no supported virtual death dispatch")
+    hook = f"Lcom/spd/mod/mechanics/ModLastStand;->preventDeath({char_descriptor})Z"
+    for proto in sorted(used):
+        args = "{p0, p1}" if proto == "(Ljava/lang/Object;)V" else "{p0}"
+        text += (
+            f"\n.method private static synthetic {bridge}({char_descriptor}{proto[1:]}\n"
+            "    .locals 1\n"
+            f"    invoke-static {{p0}}, {hook}\n"
+            "    move-result v0\n"
+            "    if-nez v0, :smm_last_stand_recovered\n"
+            f"    invoke-virtual {args}, {char_descriptor}->die{proto}\n"
+            "    :smm_last_stand_recovered\n"
+            "    return-void\n"
+            ".end method\n"
+        )
+    return text
+
+
 def write_last_stand_death_overlay(directory: Path) -> None:
     hero_descriptor = injector.game_descriptor(_current_game_prefix, "actors/hero/Hero")
+    char_descriptor = injector.game_descriptor(_current_game_prefix, "actors/Char")
     donor = directory / "com/spd/mod/mechanics/ModLastStand.smali"
     if not donor.is_file():
         raise injector.InjectError("Missing ModLastStand payload")
     donor_class = injector.SmaliClass.parse(donor)
     if not {"public", "static"}.issubset(
-            donor_class.methods.get(("preventDeath", f"({hero_descriptor})Z"), frozenset())):
-        raise injector.InjectError("Donor lacks ModLastStand.preventDeath; rebuild the Injection Kit")
-    target = _current_target_index.get(hero_descriptor)
-    if target is None:
-        raise injector.InjectError("Target Hero class is missing")
-    path = directory / Path(hero_descriptor[1:-1] + ".smali")
-    # Compose with the Hero Parry and Autorun motion overlays if present.
-    original = path.read_text(encoding="utf-8") if path.is_file() else target.text
-    patched = patch_last_stand_death(original, hero_descriptor)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(patched, encoding="utf-8")
-    injector.log("Last Stand Hero.die death guard: OK")
+            donor_class.methods.get(("preventDeath", f"({char_descriptor})Z"), frozenset())):
+        raise injector.InjectError("Donor lacks ModLastStand.preventDeath(Char); rebuild the Injection Kit")
+    for descriptor, patch in (
+        (char_descriptor, lambda original: patch_last_stand_damage(original, char_descriptor)),
+        (hero_descriptor, lambda original: patch_last_stand_death(original, char_descriptor)),
+    ):
+        target = _current_target_index.get(descriptor)
+        if target is None:
+            raise injector.InjectError("Missing Last Stand target class: " + descriptor)
+        path = directory / Path(descriptor[1:-1] + ".smali")
+        # Compose with existing combat and motion overlays.
+        original = path.read_text(encoding="utf-8") if path.is_file() else target.text
+        patched = patch(original)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(patched, encoding="utf-8")
+    injector.log("Last Stand Char.damage + Hero.die death guards: OK")
 
 
 def write_autorun_motion_overlay(directory: Path) -> None:

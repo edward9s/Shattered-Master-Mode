@@ -59,7 +59,7 @@ JAR 注入不使用這把 APK 簽章金鑰。
 
 ## 相容性規則
 
-- Last Stand 在 source、完整與最小 APK/JAR 注入中，都於宿主 `Hero.die(Object)` 或 `Hero.die()` 的入口攔截死亡，先於原生死亡清理。未持有 Buff 時維持原生流程。英雄不再附加隱藏護盾；非英雄角色保留原護盾保護。無法安全掛鉤或 donor 缺少方法時，停止注入，不可默默省略核心保護。
+- Last Stand 在 source、完整與最小 APK/JAR 注入中，使用兩個共通死亡掛鉤：`Char.damage` 內的虛擬死亡呼叫，以及 `Hero.die(Object)` 或 `Hero.die()` 入口。兩者都在執行原生死亡方法前呼叫 `ModLastStand.preventDeath(Char)`。所有持有者均不再附加隱藏護盾。未持有 Buff 時，維持原生虛擬死亡呼叫與清理流程。非英雄角色於 `Char.damage` 外的劇情性死亡維持原生行為。若任一必要掛鉤或 donor 方法不存在，停止注入，不可默默省略核心保護。
 - APK 注入時，任何已放入 first-dex overlay 的 target class 都必須從其原始 target DEX 移除；不得同時保留 overlay 與原始 target DEX 的同 descriptor class。只允許重組「刪除 shadowed class」的受影響 DEX，不得往原 DEX 新增 class/reference；如此 index 只可能維持或下降，避免 jumbo index 風險，並確保 Ark 類 inherited-static `Eye.hit(...)` / `YogFist$BrightFist.hit(...)` 不會解析回原版 `Char.hit(...)`。
 
 - 以 target 實際編譯後的 API 為準，不以版本號推測相容性。

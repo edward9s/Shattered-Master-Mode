@@ -13,7 +13,9 @@ import inject_apk as apk
 import inject_jar as jar
 
 GAME = "com.shatteredpixel.shatteredpixeldungeon"
+CHAR = GAME.replace(".", "/") + "/actors/Char"
 HERO = GAME.replace(".", "/") + "/actors/hero/Hero"
+CHAR_DESC = f"L{CHAR};"
 MOD = "com.spd.mod.mechanics"
 NOOSA = "com.watabou.noosa"
 UTIL = "com.watabou.utils"
@@ -41,7 +43,7 @@ class LastStandDeathTests(unittest.TestCase):
 .end method
 """
         motion = apk.patch_autorun_motion(source, descriptor)
-        patched = apk.patch_last_stand_death(motion, descriptor)
+        patched = apk.patch_last_stand_death(motion, CHAR_DESC)
         self.assertEqual(patched.count("->preventDeath("), 2)
         self.assertIn("->onHeroAct(", patched)
         self.assertLess(patched.index("->preventDeath("), patched.index(":try_start_0"))
@@ -49,13 +51,13 @@ class LastStandDeathTests(unittest.TestCase):
         self.assertIn(".registers 2", patched)
         self.assertEqual(patched.count("if-eqz v0, :smm_last_stand_native_death"), 2)
         with self.assertRaises(apk.injector.InjectError):
-            apk.patch_last_stand_death(patched, descriptor)
+            apk.patch_last_stand_death(patched, CHAR_DESC)
 
     def test_smali_missing_or_unsafe_death_entry_fails(self):
         descriptor = f"L{HERO};"
         header = f".class public {descriptor}\n.super Ljava/lang/Object;\n"
         with self.assertRaises(apk.injector.InjectError):
-            apk.patch_last_stand_death(header, descriptor)
+            apk.patch_last_stand_death(header, CHAR_DESC)
         # A zero-local method with raw v0 aliasing its receiver cannot safely
         # allocate a scratch local without changing the native meaning of v0.
         with self.assertRaises(apk.injector.InjectError):
@@ -66,7 +68,39 @@ class LastStandDeathTests(unittest.TestCase):
     monitor-exit v0
     return-void
 .end method
-""", descriptor)
+""", CHAR_DESC)
+
+    def test_smali_damage_guards_only_virtual_death_dispatch(self):
+        source = f""".class public {CHAR_DESC}
+.super Ljava/lang/Object;
+.method public damage(ILjava/lang/Object;I)V
+    .locals 0
+    invoke-virtual/range {{p0 .. p2}}, {CHAR_DESC}->other(ILjava/lang/Object;)V
+    invoke-virtual {{p0, p2}}, {CHAR_DESC}->die(Ljava/lang/Object;)V
+    return-void
+.end method
+.method public damage(I)V
+    .locals 0
+    invoke-virtual/range {{p0 .. p0}}, {CHAR_DESC}->die()V
+    return-void
+.end method
+.method public scriptedDeath()V
+    .locals 0
+    invoke-virtual {{p0}}, {CHAR_DESC}->die()V
+    return-void
+.end method
+"""
+        patched = apk.patch_last_stand_damage(source, CHAR_DESC)
+        self.assertIn(f"invoke-static {{p0, p2}}, {CHAR_DESC}->smm$lastStandDeath({CHAR_DESC}Ljava/lang/Object;)V", patched)
+        self.assertIn(f"invoke-static/range {{p0 .. p0}}, {CHAR_DESC}->smm$lastStandDeath({CHAR_DESC})V", patched)
+        self.assertIn(f"invoke-virtual {{p0}}, {CHAR_DESC}->die()V", patched.split(".method public scriptedDeath()V")[1].split(".end method")[0])
+        self.assertEqual(patched.count("->preventDeath("), 2)
+        self.assertEqual(patched.count(".locals 0"), 3)
+        self.assertIn(f"->preventDeath({CHAR_DESC})Z", patched)
+        with self.assertRaises(apk.injector.InjectError):
+            apk.patch_last_stand_damage(patched, CHAR_DESC)
+        with self.assertRaises(apk.injector.InjectError):
+            apk.patch_last_stand_damage(source.replace("public damage", "public unrelated"), CHAR_DESC)
 
     @unittest.skipUnless(shutil.which("java"), "JDK required")
     def test_actual_last_stand_and_patched_native_death(self):
@@ -81,6 +115,28 @@ class LastStandDeathTests(unittest.TestCase):
                 import {GAME}.actors.buffs.Buff;
                 public class Char {{
                     public int HP = 80, HT = 80;
+                    public int deathCalls;
+                    public Object deathCause;
+                    public void damage(int dmg, Object cause, boolean real) {{
+                        HP = Math.max(0, HP - dmg);
+                        if (!isAlive()) die(cause);
+                    }}
+                    public void damage(int dmg, Object cause) {{
+                        damage(dmg, cause, false);
+                    }}
+                    public void damage(int dmg) {{
+                        HP = Math.max(0, HP - dmg);
+                        if (!isAlive()) die();
+                    }}
+                    public void die(Object cause) {{
+                        deathCause = cause;
+                        die();
+                    }}
+                    public void die() {{
+                        deathCalls++;
+                        HP = 0;
+                        for (Buff b : all.toArray(new Buff[0])) b.detach();
+                    }}
                     public final HashSet<Buff> all = new HashSet<>();
                     public boolean isAlive() {{ return HP > 0; }}
                     public <T extends Buff> HashSet<T> buffs(Class<T> type) {{
@@ -134,20 +190,11 @@ class LastStandDeathTests(unittest.TestCase):
                 import {GAME}.actors.Char;
                 import {GAME}.actors.buffs.Buff;
                 public class Hero extends Char {{
-                    public int deathCalls;
-                    public Object deathCause;
-                    public void die(Object cause) {{
-                        if (cause != null) deathCause = cause;
-                        die();
+                    @Override public void die(Object cause) {{
+                        super.die(cause);
                     }}
-                    public void die() {{
-                        deathCalls++;
-                        HP = 0;
-                        for (Buff b : all.toArray(new Buff[0])) b.detach();
-                    }}
-                    public void lethalDamage(int dmg, Object cause) {{
-                        HP = Math.max(0, HP - dmg);
-                        if (!isAlive()) die(cause);
+                    @Override public void die() {{
+                        super.die();
                     }}
                 }}
             ''',
@@ -181,13 +228,20 @@ class LastStandDeathTests(unittest.TestCase):
                 import {GAME}.items.potions.PotionOfHealing;
                 import {MOD}.ModLastStand;
                 public class LastStandRunner {{
+                    static class Boss extends Char {{
+                        int bossDeathCalls;
+                        @Override public void die(Object cause) {{
+                            bossDeathCalls++;
+                            super.die(cause);
+                        }}
+                    }}
                     static void check(boolean b, String message) {{
                         if (!b) throw new AssertionError(message);
                     }}
                     public static void main(String[] args) {{
                         Hero normal = new Hero();
                         new Buff().attachTo(normal);
-                        normal.lethalDamage(200, "native");
+                        normal.damage(200, "native");
                         check(normal.deathCalls == 1 && normal.all.isEmpty(), "unprotected native death");
                         check("native".equals(normal.deathCause), "native cause");
                         Hero hero = Dungeon.hero = new Hero();
@@ -195,12 +249,9 @@ class LastStandDeathTests(unittest.TestCase):
                         stand.attachTo(hero);
                         stand.act();
                         check(hero.buffs(ShieldBuff.class).isEmpty(), "hero acquired a synthetic shield");
-                        ModLastStand.LethalShieldHook restored = new ModLastStand.LethalShieldHook();
-                        restored.restoreFromBundle(new com.watabou.utils.Bundle());
-                        check(!restored.attachTo(hero), "legacy serialized shield reattached");
                         Buff other = new Buff();
                         other.attachTo(hero);
-                        hero.lethalDamage(999, "shield bypass");
+                        hero.damage(999, "shield bypass", true);
                         check(hero.HP == 20 && hero.deathCalls == 0, "lethal recovery");
                         check(hero.deathCause == null, "native death side effect ran");
                         check(hero.all.contains(other) && ModLastStand.find(hero) == stand, "buff lost");
@@ -213,15 +264,24 @@ class LastStandDeathTests(unittest.TestCase):
                         check(ModLastStand.find(hero) == null, "manual removal blocked");
                         hero.die("removed");
                         check(hero.deathCalls == 1 && hero.all.isEmpty(), "death after removal");
-                        Char otherBearer = new Char();
+                        Boss otherBearer = new Boss();
                         ModLastStand otherStand = new ModLastStand();
                         otherStand.attachTo(otherBearer);
                         otherStand.act();
-                        ShieldBuff shield = otherBearer.buffs(ShieldBuff.class).iterator().next();
-                        otherBearer.HP -= shield.absorbDamage(999);
-                        check(otherBearer.HP == 1, "non-hero shielding changed");
-                        otherStand.act();
-                        check(otherBearer.HP == 20, "non-hero recovery changed");
+                        check(otherBearer.buffs(ShieldBuff.class).isEmpty(), "non-hero acquired synthetic shield");
+                        otherBearer.damage(999, "real", true);
+                        check(otherBearer.HP == 20 && otherBearer.bossDeathCalls == 0
+                                && otherBearer.deathCalls == 0, "non-hero virtual death side effect");
+                        check(ModLastStand.find(otherBearer) == otherStand, "non-hero buff lost");
+                        otherBearer.damage(999);
+                        check(otherBearer.HP == 20 && otherBearer.deathCalls == 0, "no-arg death dispatch");
+                        Boss unprotected = new Boss();
+                        unprotected.damage(999, "normal");
+                        check(unprotected.bossDeathCalls == 1 && unprotected.deathCalls == 1
+                                && "normal".equals(unprotected.deathCause), "native virtual dispatch changed");
+                        otherBearer.die("scripted");
+                        check(otherBearer.bossDeathCalls == 1 && otherBearer.deathCalls == 1,
+                                "non-hero scripted death should stay native");
                     }}
                 }}
             ''',
@@ -242,10 +302,14 @@ class LastStandDeathTests(unittest.TestCase):
             target = work / "target.jar"
             with zipfile.ZipFile(target, "w") as archive:
                 archive.write(classes / entry, entry)
+                archive.write(classes / (CHAR + ".class"), CHAR + ".class")
             payload = {jar.LAST_STAND_ENTRY: (classes / jar.LAST_STAND_ENTRY).read_bytes()}
             # Use the already-staged Hero overlay as input.
             overlays = {entry: (classes / entry).read_bytes()}
-            jar.patch_last_stand_death_jar(java, target, work, GAME.replace(".", "/"), payload, overlays)
+            patched_char = jar.patch_last_stand_death_jar(
+                java, target, work, GAME.replace(".", "/"), payload, overlays,
+                classes / (CHAR + ".class"))
+            (classes / (CHAR + ".class")).write_bytes(patched_char.read_bytes())
             (classes / entry).write_bytes(overlays[entry])
             result = subprocess.run([java, "-Xverify:all", "-cp", classes, "LastStandRunner"],
                                     check=True, text=True, capture_output=True)

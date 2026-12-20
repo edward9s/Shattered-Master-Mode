@@ -1458,12 +1458,14 @@ LAST_STAND_DEATH_HELPER = r'''
 import java.nio.file.*;
 import jdk.internal.org.objectweb.asm.*;
 
-public class SmmHeroDeathPatcher {
+public class SmmLastStandPatcher {
     public static void main(String[] args) throws Exception {
         ClassReader hero = new ClassReader(Files.readAllBytes(Paths.get(args[0])));
         ClassReader donor = new ClassReader(Files.readAllBytes(Paths.get(args[1])));
         String owner = donor.getClassName();
-        String desc = "(L" + hero.getClassName() + ";)Z";
+        ClassReader character = new ClassReader(Files.readAllBytes(Paths.get(args[3])));
+        String charName = character.getClassName();
+        String desc = "(L" + charName + ";)Z";
         final boolean[] available = {false};
         donor.accept(new ClassVisitor(Opcodes.ASM8) {
             @Override public MethodVisitor visitMethod(int access, String name, String type,
@@ -1514,6 +1516,63 @@ public class SmmHeroDeathPatcher {
         if (count[0] == 0) throw new IllegalStateException(
                 "Target has no supported Hero.die(Object) or Hero.die() entry");
         Files.write(Paths.get(args[2]), writer.toByteArray());
+
+        // Replace only the virtual death dispatch inside Char.damage. A static
+        // bridge consumes the original receiver/arguments, so native frames and
+        // max stack stay unchanged and subclass die overrides remain virtual.
+        ClassWriter charWriter = new ClassWriter(character, 0);
+        String bridge = "smm$lastStandDeath";
+        java.util.Set<String> used = new java.util.TreeSet<>();
+        character.accept(new ClassVisitor(Opcodes.ASM8, charWriter) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                    String signature, String[] exceptions) {
+                if (name.equals(bridge))
+                    throw new IllegalStateException("Char already contains Last Stand death bridge");
+                MethodVisitor base = super.visitMethod(access, name, type, signature, exceptions);
+                if (!name.equals("damage") || (access & (Opcodes.ACC_STATIC
+                        | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
+                    return base;
+                return new MethodVisitor(Opcodes.ASM8, base) {
+                    @Override public void visitMethodInsn(int opcode, String calledOwner,
+                            String calledName, String calledType, boolean isInterface) {
+                        if (opcode == Opcodes.INVOKEVIRTUAL && calledOwner.equals(charName)
+                                && calledName.equals("die")
+                                && (calledType.equals("(Ljava/lang/Object;)V") || calledType.equals("()V"))) {
+                            used.add(calledType);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, charName, bridge,
+                                    "(L" + charName + ";" + calledType.substring(1), false);
+                        } else {
+                            super.visitMethodInsn(opcode, calledOwner, calledName, calledType, isInterface);
+                        }
+                    }
+                };
+            }
+            @Override public void visitEnd() {
+                if (used.isEmpty()) throw new IllegalStateException(
+                        "Target Char.damage has no supported virtual death dispatch");
+                for (String type : used) {
+                    boolean hasCause = type.equals("(Ljava/lang/Object;)V");
+                    MethodVisitor mv = super.visitMethod(
+                            Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
+                            bridge, "(L" + charName + ";" + type.substring(1), null, null);
+                    mv.visitCode();
+                    Label recovered = new Label();
+                    mv.visitVarInsn(Opcodes.ALOAD, 0);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "preventDeath", desc, false);
+                    mv.visitJumpInsn(Opcodes.IFNE, recovered);
+                    mv.visitVarInsn(Opcodes.ALOAD, 0);
+                    if (hasCause) mv.visitVarInsn(Opcodes.ALOAD, 1);
+                    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, charName, "die", type, false);
+                    mv.visitLabel(recovered);
+                    mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+                    mv.visitInsn(Opcodes.RETURN);
+                    mv.visitMaxs(hasCause ? 2 : 1, hasCause ? 2 : 1);
+                    mv.visitEnd();
+                }
+                super.visitEnd();
+            }
+        }, 0);
+        Files.write(Paths.get(args[4]), charWriter.toByteArray());
     }
 }
 '''
@@ -1522,7 +1581,8 @@ public class SmmHeroDeathPatcher {
 def patch_last_stand_death_jar(
     java: Path, target: Path, work: Path, target_game_root: str,
     payload: dict[str, bytes], overlays: dict[str, bytes],
-) -> None:
+    patched_char: Path | None = None,
+) -> Path:
     if LAST_STAND_ENTRY not in payload:
         raise injector.InjectError("Missing ModLastStand payload")
     entry = target_game_root + "/actors/hero/Hero.class"
@@ -1532,7 +1592,19 @@ def patch_last_stand_death_jar(
             if entry not in archive.namelist():
                 raise injector.InjectError("Target Hero class is missing")
             original = archive.read(entry)
-    helper = work / "SmmHeroDeathPatcher.java"
+    char_entry = target_game_root + "/actors/Char.class"
+    char_source = work / "death-char.class"
+    if patched_char is not None:
+        char_source.write_bytes(patched_char.read_bytes())
+    elif char_entry in overlays:
+        char_source.write_bytes(overlays[char_entry])
+    else:
+        with zipfile.ZipFile(target) as archive:
+            if char_entry not in archive.namelist():
+                raise injector.InjectError("Target Char class is missing")
+            char_source.write_bytes(archive.read(char_entry))
+    char_output = work / "death-patched-char.class"
+    helper = work / "SmmLastStandPatcher.java"
     source = work / "death-hero.class"
     donor = work / "death-donor.class"
     output = work / "death-patched-hero.class"
@@ -1541,12 +1613,15 @@ def patch_last_stand_death_jar(
     donor.write_bytes(payload[LAST_STAND_ENTRY])
     injector.run([
         java, "--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
-        helper, source, donor, output,
+        helper, source, donor, output, char_source, char_output,
     ])
     if not output.is_file() or not output.read_bytes().startswith(injector.CLASS_MAGIC):
         raise injector.InjectError("Last Stand death helper did not produce a valid Hero.class")
     overlays[entry] = output.read_bytes()
-    injector.log("Last Stand Hero.die death guard: OK")
+    if not char_output.is_file() or not char_output.read_bytes().startswith(injector.CLASS_MAGIC):
+        raise injector.InjectError("Last Stand death helper did not produce a valid Char.class")
+    injector.log("Last Stand Char.damage + Hero.die death guards: OK")
+    return char_output
 
 
 def build_ankh_payload(
@@ -3190,7 +3265,9 @@ def run_ankh_only(
 
     if "autorun" in payload_features:
         patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
-    patch_last_stand_death_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+    patched_char = patch_last_stand_death_jar(
+        java, target, work, target_game_root, payload, parry_overlay_classes, patched_char
+    )
 
     initial_buffs = ["com/spd/mod/mechanics/ModLastStand.class"]
     initial_buffs.extend(
@@ -3398,7 +3475,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             java, target, work, target_game_root
         )
         patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
-        patch_last_stand_death_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+        patched_char = patch_last_stand_death_jar(
+            java, target, work, target_game_root, payload, parry_overlay_classes, patched_char
+        )
 
         injector.step("Repacking target JAR")
         output.parent.mkdir(parents=True, exist_ok=True)
