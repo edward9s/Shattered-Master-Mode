@@ -771,6 +771,7 @@ def configure(public_module) -> None:
 
         if autorun_enabled:
             public_module.write_autorun_motion_overlay(directory)
+        public_module.write_last_stand_death_overlay(directory)
 
         initial_buffs = [last_stand]
         initial_buffs.extend(

@@ -74,6 +74,9 @@ public class Hero extends Char {
     public void damage(final int amount, final Object source) {
         super.damage(amount, source);
     }
+    public void die(Object cause) {
+        System.out.println("native death");
+    }
 }
 """,
         )
@@ -211,6 +214,11 @@ public class BuffIndicator {{
         unrelated = (java / "com/example/game/TrapReceiver.java").read_text()
 
         self.assertEqual(1, hero.count(marker))
+        death_guard = "if (com.spd.mod.mechanics.ModLastStand.preventDeath(this)) return;"
+        self.assertEqual(hero.count(death_guard), 1)
+        self.assertLess(hero.index(death_guard), hero.index('System.out.println("native death")'))
+        for source in (eye, boss, char, unrelated):
+            self.assertNotIn(death_guard, source)
         self.assertEqual(1, eye.count(marker))
         self.assertEqual(1, boss.count(marker))
         self.assertEqual(1, char.count(marker))

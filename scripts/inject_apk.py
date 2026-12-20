@@ -1199,6 +1199,67 @@ def patch_autorun_motion(text: str, hero_descriptor: str) -> str:
     return text[:start] + block + text[end:]
 
 
+def patch_last_stand_death(text: str, hero_descriptor: str) -> str:
+    """Intercept known Hero.die entries before native death side effects."""
+    hero = injector.SmaliClass.from_text(Path("Hero.smali"), text)
+    hook = f"Lcom/spd/mod/mechanics/ModLastStand;->preventDeath({hero_descriptor})Z"
+    count = 0
+    for proto in ("(Ljava/lang/Object;)V", "()V"):
+        flags = hero.methods.get(("die", proto))
+        if flags is None:
+            continue
+        if flags.intersection({"static", "abstract", "native", "private"}):
+            raise injector.InjectError("Target Hero.die" + proto + " is not executable")
+        start, end, block = injector.method_block(text, "die", proto)
+        if hook in block:
+            raise injector.InjectError("Hero.die already contains Last Stand hook")
+        local_count = _smali_local_register_count(block, proto, False)
+        if local_count == 0 and not re.search(r"\bv\d+\b", block):
+            block, _ = injector.allocate_local(block)
+            local_count = 1
+        if local_count < 1:
+            raise injector.InjectError("Hero.die has no safe entry scratch register")
+        insert_at, indent = _first_smali_instruction(block)
+        # Insert outside any initial native try block or loop target.
+        label = re.search(r"(?m)^[ \t]*:[\w$.-]+[ \t]*$", block[:insert_at])
+        if label is not None:
+            insert_at = label.start()
+        guard = (
+            f"{indent}# SMM Last Stand death guard\n"
+            f"{indent}invoke-static/range {{p0 .. p0}}, {hook}\n"
+            f"{indent}move-result v0\n"
+            f"{indent}if-eqz v0, :smm_last_stand_native_death\n"
+            f"{indent}return-void\n"
+            f"{indent}:smm_last_stand_native_death\n"
+        )
+        text = text[:start] + block[:insert_at] + guard + block[insert_at:] + text[end:]
+        count += 1
+    if not count:
+        raise injector.InjectError("Target has no supported Hero.die(Object) or Hero.die() entry")
+    return text
+
+
+def write_last_stand_death_overlay(directory: Path) -> None:
+    hero_descriptor = injector.game_descriptor(_current_game_prefix, "actors/hero/Hero")
+    donor = directory / "com/spd/mod/mechanics/ModLastStand.smali"
+    if not donor.is_file():
+        raise injector.InjectError("Missing ModLastStand payload")
+    donor_class = injector.SmaliClass.parse(donor)
+    if not {"public", "static"}.issubset(
+            donor_class.methods.get(("preventDeath", f"({hero_descriptor})Z"), frozenset())):
+        raise injector.InjectError("Donor lacks ModLastStand.preventDeath; rebuild the Injection Kit")
+    target = _current_target_index.get(hero_descriptor)
+    if target is None:
+        raise injector.InjectError("Target Hero class is missing")
+    path = directory / Path(hero_descriptor[1:-1] + ".smali")
+    # Compose with the Hero Parry and Autorun motion overlays if present.
+    original = path.read_text(encoding="utf-8") if path.is_file() else target.text
+    patched = patch_last_stand_death(original, hero_descriptor)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(patched, encoding="utf-8")
+    injector.log("Last Stand Hero.die death guard: OK")
+
+
 def write_autorun_motion_overlay(directory: Path) -> None:
     # Modern hosts already call the native TargetActTriggerBuff. Legacy hosts
     # get the same controller continuation at the entry to Hero.act.
@@ -1803,6 +1864,7 @@ def compile_smali_with_char_hook(
 
     write_combat_call_overlays(directory, parry=True, force=True)
     write_autorun_motion_overlay(directory)
+    write_last_stand_death_overlay(directory)
     write_action_name_overlay(directory)
     write_buff_click_patch(
         directory,

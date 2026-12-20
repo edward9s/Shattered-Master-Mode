@@ -98,6 +98,7 @@ class InitialBuffTests(unittest.TestCase):
                 path_for(descriptor).touch()
 
             click_flags = {}
+            death_hooks = []
             injector = SimpleNamespace(**vars(apk))
             mode = SimpleNamespace(
                 injector=injector, FULL_SMM_PREFIX="Lcom/spd/mod/",
@@ -112,6 +113,7 @@ class InitialBuffTests(unittest.TestCase):
                 _ankh_optional_payload_descriptors={"parry": {parry}, "autorun": {autorun}},
                 write_action_name_overlay=lambda *args: None,
                 write_autorun_motion_overlay=lambda *args: None,
+                write_last_stand_death_overlay=lambda *args: death_hooks.append(True),
                 write_buff_click_patch=lambda _, **flags: click_flags.update(flags),
             )
             configure(mode)
@@ -124,6 +126,7 @@ class InitialBuffTests(unittest.TestCase):
             self.assertFalse(path_for(parry).exists())
             self.assertFalse(click_flags["parry"])
             self.assertTrue(click_flags["autorun"])
+            self.assertEqual(death_hooks, [True])
 
     @unittest.skipUnless(shutil.which("java"), "JDK required for JAR bytecode test")
     def test_jar_attaches_only_selected_buffs(self):

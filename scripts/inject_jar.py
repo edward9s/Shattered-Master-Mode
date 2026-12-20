@@ -1451,6 +1451,104 @@ def patch_autorun_motion_jar(
     injector.log("Autorun legacy Hero.act motion hook: OK")
 
 
+
+LAST_STAND_ENTRY = "com/spd/mod/mechanics/ModLastStand.class"
+
+LAST_STAND_DEATH_HELPER = r'''
+import java.nio.file.*;
+import jdk.internal.org.objectweb.asm.*;
+
+public class SmmHeroDeathPatcher {
+    public static void main(String[] args) throws Exception {
+        ClassReader hero = new ClassReader(Files.readAllBytes(Paths.get(args[0])));
+        ClassReader donor = new ClassReader(Files.readAllBytes(Paths.get(args[1])));
+        String owner = donor.getClassName();
+        String desc = "(L" + hero.getClassName() + ";)Z";
+        final boolean[] available = {false};
+        donor.accept(new ClassVisitor(Opcodes.ASM8) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                if (name.equals("preventDeath") && type.equals(desc)
+                        && (access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC))
+                                == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) available[0] = true;
+                return null;
+            }
+        }, ClassReader.SKIP_CODE);
+        if (!available[0]) throw new IllegalStateException(
+                "Donor lacks ModLastStand.preventDeath; rebuild the Injection Kit");
+        ClassWriter writer = new ClassWriter(hero, 0);
+        final int[] count = {0};
+        hero.accept(new ClassVisitor(Opcodes.ASM8, writer) {
+            @Override public MethodVisitor visitMethod(int access, String name, String type,
+                                                       String signature, String[] exceptions) {
+                MethodVisitor base = super.visitMethod(access, name, type, signature, exceptions);
+                if (!name.equals("die") || !(type.equals("(Ljava/lang/Object;)V") || type.equals("()V")))
+                    return base;
+                if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT
+                        | Opcodes.ACC_NATIVE | Opcodes.ACC_PRIVATE)) != 0)
+                    throw new IllegalStateException("Target Hero.die" + type + " is not executable");
+                count[0]++;
+                return new MethodVisitor(Opcodes.ASM8, base) {
+                    @Override public void visitCode() {
+                        super.visitCode();
+                        Label nativeDeath = new Label();
+                        super.visitVarInsn(Opcodes.ALOAD, 0);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "preventDeath", desc, false);
+                        super.visitJumpInsn(Opcodes.IFEQ, nativeDeath);
+                        super.visitInsn(Opcodes.RETURN);
+                        super.visitLabel(nativeDeath);
+                        super.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+                    }
+                    @Override public void visitMethodInsn(int opcode, String calledOwner,
+                            String calledName, String calledType, boolean isInterface) {
+                        if (owner.equals(calledOwner) && "preventDeath".equals(calledName))
+                            throw new IllegalStateException("Hero.die already contains Last Stand guard");
+                        super.visitMethodInsn(opcode, calledOwner, calledName, calledType, isInterface);
+                    }
+                    @Override public void visitMaxs(int stack, int locals) {
+                        super.visitMaxs(Math.max(1, stack), locals);
+                    }
+                };
+            }
+        }, 0);
+        if (count[0] == 0) throw new IllegalStateException(
+                "Target has no supported Hero.die(Object) or Hero.die() entry");
+        Files.write(Paths.get(args[2]), writer.toByteArray());
+    }
+}
+'''
+
+
+def patch_last_stand_death_jar(
+    java: Path, target: Path, work: Path, target_game_root: str,
+    payload: dict[str, bytes], overlays: dict[str, bytes],
+) -> None:
+    if LAST_STAND_ENTRY not in payload:
+        raise injector.InjectError("Missing ModLastStand payload")
+    entry = target_game_root + "/actors/hero/Hero.class"
+    original = overlays.get(entry)
+    if original is None:
+        with zipfile.ZipFile(target) as archive:
+            if entry not in archive.namelist():
+                raise injector.InjectError("Target Hero class is missing")
+            original = archive.read(entry)
+    helper = work / "SmmHeroDeathPatcher.java"
+    source = work / "death-hero.class"
+    donor = work / "death-donor.class"
+    output = work / "death-patched-hero.class"
+    helper.write_text(LAST_STAND_DEATH_HELPER, encoding="utf-8")
+    source.write_bytes(original)
+    donor.write_bytes(payload[LAST_STAND_ENTRY])
+    injector.run([
+        java, "--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
+        helper, source, donor, output,
+    ])
+    if not output.is_file() or not output.read_bytes().startswith(injector.CLASS_MAGIC):
+        raise injector.InjectError("Last Stand death helper did not produce a valid Hero.class")
+    overlays[entry] = output.read_bytes()
+    injector.log("Last Stand Hero.die death guard: OK")
+
+
 def build_ankh_payload(
     donor: zipfile.ZipFile,
     target_game_root: str,
@@ -3092,6 +3190,7 @@ def run_ankh_only(
 
     if "autorun" in payload_features:
         patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+    patch_last_stand_death_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
 
     initial_buffs = ["com/spd/mod/mechanics/ModLastStand.class"]
     initial_buffs.extend(
@@ -3299,6 +3398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             java, target, work, target_game_root
         )
         patch_autorun_motion_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
+        patch_last_stand_death_jar(java, target, work, target_game_root, payload, parry_overlay_classes)
 
         injector.step("Repacking target JAR")
         output.parent.mkdir(parents=True, exist_ok=True)

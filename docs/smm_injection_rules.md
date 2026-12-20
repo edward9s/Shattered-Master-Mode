@@ -58,6 +58,8 @@ When upgrading to a newly extracted Injection Kit, copy the existing `smm-inject
 JAR injection does not use this APK signing key.
 
 ## Compatibility rules
+
+- Last Stand intercepts the concrete hero's native `Hero.die(Object)` or `Hero.die()` entry before any death cleanup, in source, APK (full and Ankh-only), and JAR (full and Ankh-only) injection. Without the buff the original method runs unchanged. Heroes no longer receive the hidden shield; non-hero bearers retain shield-based protection. If no safe death entry or donor hook is available, fail the injection rather than silently omit core protection.
 - APK injection must not leave a target class with the same descriptor in both the first-dex overlay and an original shifted target DEX. Every shadowed target class is removed from its source DEX and only the affected DEX is reassembled. The source DEX receives deletions only—no new classes or references—so identifier ranks cannot increase and the previous non-jumbo safety property is preserved. This also makes legacy inherited-static calls such as `Eye.hit(...)` / `YogFist$BrightFist.hit(...)` resolve to the authoritative patched `Char.hit(...)` instead of an untouched duplicate.
 
 - Treat the target's compiled API as authoritative; do not assume compatibility from its version number.

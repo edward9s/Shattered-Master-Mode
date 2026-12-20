@@ -24,21 +24,19 @@ import java.lang.reflect.Method;
 /**
  * Permanent Master Mode survival buff with built-in Loot storage and UI.
  *
- * The persistent Last Stand object remains a plain Buff. A hidden ShieldBuff
- * hook performs pre-damage interception after save restoration has completed.
- * If normal shield-handled damage would be lethal, the hook limits it to leave
- * 1 HP and schedules Last Stand to recover like a blessed Ankh: restore the
- * bearer to 25% HP, cure ailments, grant temporary invulnerability, and play
- * the blessed-Ankh recovery effects. It also recovers any living bearer that
- * reaches exactly 1 HP through a mechanic which bypasses normal shielding.
+ * The hero's injected die entry intercepts death before native cleanup and
+ * recovers like a blessed Ankh: restore 25% HP, cure ailments, grant temporary
+ * invulnerability, and play the blessed-Ankh recovery effects.
+ *
+ * A hidden ShieldBuff hook remains only for non-hero bearers. It limits lethal
+ * shield-handled damage to 1 HP and schedules the same recovery. Any living
+ * bearer reaching exactly 1 HP also recovers.
  *
  * When attached to the Hero, the same buff also owns shared Loot storage.
  * Binary injectors patch the target BuffIndicator so tapping this buff opens the
  * Loot / Put / Take / Console panel. Full SMM may also expose an optional edge Tag.
  *
- * This does not guarantee survival. Damage which bypasses normal shielding can
- * still kill if it skips directly past 1 HP, and direct die() calls or other
- * special death mechanics can bypass the protection.
+ * The hero death guard works even for damage which bypasses shields.
  */
 public class ModLastStand extends Buff {
 
@@ -190,11 +188,15 @@ public class ModLastStand extends Buff {
         scheduleNow();
     }
 
-    private void recoverFromOneHP() {
-        if (target == null || !target.isAlive() || target.HP != 1) {
-            return;
-        }
+    /** Called before native Hero.die() performs any death or inventory cleanup. */
+    public static boolean preventDeath(Hero hero) {
+        ModLastStand stand = find(hero);
+        if (stand == null) return false;
+        stand.recover();
+        return true;
+    }
 
+    private void recover() {
         // Match blessed-Ankh resurrection semantics: recover to 25% max HP,
         // cure ailments, then grant the same temporary invulnerability.
         target.HP = Math.max(1, target.HT / 4);
@@ -210,13 +212,13 @@ public class ModLastStand extends Buff {
 
     @Override
     public boolean act() {
-        // Installing the hidden shield hook here avoids mutating the target's
-        // buff collection while save restoration or sprite-state iteration runs.
-        ensureLethalHook();
+        // Heroes use the injected death entry, without a synthetic shield.
+        // Other bearers retain their original shield-based protection.
+        if (!(target instanceof Hero)) ensureLethalHook();
         ensureOptionalTag();
 
         if (target != null && target.isAlive() && target.HP == 1) {
-            recoverFromOneHP();
+            recover();
         }
 
         spend(TICK);
@@ -225,6 +227,12 @@ public class ModLastStand extends Buff {
 
     @Override
     public void detach() {
+        if (target instanceof Hero && target.HP > 0 && isAttached()) {
+            // A live detach is unusual outside an explicit user removal.
+            // Log the caller before touching the stored loot or shield hook.
+            new Throwable("SMM Last Stand detached while alive (HP="
+                    + target.HP + "/" + target.HT + ")").printStackTrace();
+        }
         if (target instanceof Hero && Dungeon.level != null) {
             Hero hero = (Hero) target;
             storage.reclaimPending(hero);
@@ -267,8 +275,8 @@ public class ModLastStand extends Buff {
 
     @Override
     public String desc() {
-        return "Lethal damage handled by normal shielding leaves 1 HP, then restores 25% HP, cures ailments, "
-                + "and grants blessed-Ankh invulnerability. Some direct death effects can still bypass it. "
+        return "Intercepts hero death before native cleanup. For other bearers, prevents lethal damage "
+                + "handled by normal shielding. Restores 25% HP, cures ailments, and grants blessed-Ankh invulnerability. "
                 + "Tap to open Loot storage."
                 + "\n\nSMM v" + ModVersion.VERSION;
     }
