@@ -126,9 +126,11 @@ class AutorunMotionThreadTest(unittest.TestCase):
                     public Object parent, camera;
                     public boolean exists = true;
                     protected float x, y, width, height;
-                    public Tag(int color) {}
-                    protected void setColor(int color) {}
-                    protected void add(Object bar) {}
+                    public int color;
+                    public java.util.List<com.watabou.noosa.ColorBlock> bars = new java.util.ArrayList<>();
+                    public Tag(int color) { this.color = color; }
+                    protected void setColor(int color) { this.color = color; }
+                    protected void add(Object bar) { bars.add((com.watabou.noosa.ColorBlock) bar); }
                     protected void setSize(float w, float h) { width = w; height = h; }
                     protected void layout() {}
                     protected void onClick() {}
@@ -139,7 +141,7 @@ class AutorunMotionThreadTest(unittest.TestCase):
             """,
             GAME + ".ui.BuffIndicator": "public class BuffIndicator { public static void refreshHero() {} }",
             GAME + ".utils.GLog": "public class GLog { public static void w(String msg) {} }",
-            NOOSA + ".Image": "public class Image { public void hardlight(int color) {} }",
+            NOOSA + ".Image": "public class Image { public int color; public void hardlight(int color) { this.color = color; } }",
             NOOSA + ".ColorBlock": """
                 public class ColorBlock {
                     public boolean visible;
@@ -197,12 +199,23 @@ class AutorunMotionThreadTest(unittest.TestCase):
                 import {GAME}.scenes.GameScene;
                 import {GAME}.ui.Tag;
                 import {NOOSA}.Game;
+                import {NOOSA}.Image;
                 import java.util.concurrent.*;
                 public class MotionThreadFixture {{
                     private static final ExecutorService actor = Executors.newSingleThreadExecutor();
                     private static void expect(boolean allowed) throws Exception {{
                         boolean actual = actor.submit(() -> ModAutorun.onHeroAct(Dungeon.hero)).get();
                         if (actual != allowed) throw new AssertionError("expected " + allowed + ", got " + actual);
+                    }}
+                    private static void expectAppearance(ModAutorun buff, Tag tag, int color, boolean running) {{
+                        tag.update();
+                        Image icon = new Image();
+                        buff.tintIcon(icon);
+                        if (tag.color != color || icon.color != color) throw new AssertionError("incorrect color");
+                        for (int i = 0; i < tag.bars.size(); i++) {{
+                            if (tag.bars.get(i).visible != (i < 5 ? !running : running))
+                                throw new AssertionError("incorrect play/pause symbol");
+                        }}
                     }}
                     public static void main(String[] args) throws Exception {{
                         try {{
@@ -211,6 +224,16 @@ class AutorunMotionThreadTest(unittest.TestCase):
                             ModAutorun buff = new ModAutorun();
                             if (!buff.attachTo(Dungeon.hero)) throw new AssertionError();
                             Tag tag = Game.scene().tag;
+                            if (tag.color != 0xFFD15C) throw new AssertionError("incorrect initial color");
+                            expectAppearance(buff, tag, 0xFFD15C, false);
+                            buff.toggleClear();
+                            expectAppearance(buff, tag, 0xFF4444, false);
+                            buff.toggleRun();
+                            expectAppearance(buff, tag, 0xFF4444, true);
+                            buff.toggleClear();
+                            expectAppearance(buff, tag, 0xFFD15C, true);
+                            buff.toggleRun();
+                            expectAppearance(buff, tag, 0xFFD15C, false);
                             buff.toggleRun();
                             expect(false); // no render snapshot/controller yet
                             tag.update();

@@ -1191,9 +1191,9 @@ public class AutorunTest {
         com.watabou.noosa.Game.version = "4.0.3";
         ModAutorun buff = new ModAutorun();
         assert !buff.runEnabled() && !buff.clearEnabled() && !buff.comboEnabled();
-        assert buff.color() == 0xFFFFFF;
+        assert buff.color() == 0xFFD15C;
         buff.toggleRun();
-        assert buff.color() == 0xFFFF00;
+        assert buff.color() == 0xFFD15C;
         buff.toggleClear();
         assert buff.color() == 0xFF4444;
         buff.toggleCombo();
@@ -1204,6 +1204,9 @@ public class AutorunTest {
         assert buff.runEnabled() && buff.clearEnabled() && buff.comboEnabled();
         buff.toggleRun();
         assert !buff.runEnabled() && buff.clearEnabled();
+        assert buff.color() == 0xFF4444;
+        buff.toggleClear();
+        assert buff.color() == 0xFFD15C;
 
         Notes.reset();
         Dungeon.depth = 2;

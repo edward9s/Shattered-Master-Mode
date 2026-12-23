@@ -80,7 +80,7 @@ public class ModAutorun extends Buff {
     }
 
     @Override public int icon() { return ModBuffIconCompat.get("HASTE"); }
-    int color() { return clear ? 0xFF4444 : run ? 0xFFFF00 : 0xFFFFFF; }
+    int color() { return clear ? 0xFF4444 : 0xFFD15C; }
     @Override public void tintIcon(Image icon) { icon.hardlight(color()); }
     public String name() { return "Autorun"; }
     @Override public String toString() { return name(); }
@@ -262,8 +262,9 @@ public class ModAutorun extends Buff {
         private int shownColor = -1;
 
         RunTag() {
-            super(0x386B56);
-            setColor(0x386B56);
+            super(ModAutorun.this.color());
+            shownColor = color();
+            setColor(shownColor);
             for (int i = 0; i < play.length; i++) add(play[i] = new ColorBlock(2, 11-2*i, 0xFFFFFFFF));
             for (int i = 0; i < pause.length; i++) add(pause[i] = new ColorBlock(3, 11, 0xFFFFFFFF));
             setSize(SIZE, SIZE);
@@ -300,7 +301,7 @@ public class ModAutorun extends Buff {
             int color = color();
             if (color != shownColor) {
                 shownColor = color;
-                setColor(color == 0xFFFFFF ? 0x386B56 : color);
+                setColor(color);
             }
             for (ColorBlock bar : play) bar.visible = !run;
             for (ColorBlock bar : pause) bar.visible = run;
