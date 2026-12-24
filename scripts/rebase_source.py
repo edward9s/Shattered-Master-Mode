@@ -57,6 +57,19 @@ def rebase_mod_sources(mod_root: str | Path, target_package: str) -> int:
     return changed
 
 
+def omit_unsupported_motion(spd_root: str | Path, mod_root: str | Path, target_package: str) -> None:
+    game = Path(spd_root) / "core/src/main/java" / Path(*target_package.split("."))
+    trigger = game / "actors/buffs/TargetActTriggerBuff.java"
+    hero = game / "actors/hero/Hero.java"
+    if (trigger.is_file() and hero.is_file()
+            and "void onTargetAct(" in trigger.read_text(encoding="utf-8")
+            and "onTargetAct()" in hero.read_text(encoding="utf-8")):
+        return
+    path = Path(mod_root) / "core/src/main/java/com/spd/mod/mechanics/AutorunMotion.java"
+    path.unlink(missing_ok=True)
+    print("Optional Autorun continuous motion omitted: host has no turn trigger")
+
+
 def main() -> None:
     if len(sys.argv) != 3:
         raise SystemExit("usage: rebase_source.py <SPD_ROOT> <MOD_ROOT>")
@@ -64,6 +77,7 @@ def main() -> None:
     spd_root = Path(sys.argv[1])
     mod_root = Path(sys.argv[2])
     target_package = detect_game_package(spd_root)
+    omit_unsupported_motion(spd_root, mod_root, target_package)
     changed = rebase_mod_sources(mod_root, target_package)
     print(f"Target SPD-family package: {target_package}")
     print(f"Rebased {changed} SMM Java source file(s)")

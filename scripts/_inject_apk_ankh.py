@@ -81,6 +81,7 @@ def configure(public_module) -> None:
     instant_kill = full_prefix + "mechanics/ModInstantKill;"
     force_hit = full_prefix + "mechanics/ModForceHit;"
     assassinate = full_prefix + "mechanics/ModAssassinate;"
+    autorun = full_prefix + "mechanics/ModAutorun;"
     enemy_surge = full_prefix + "mechanics/ModEnemySurge;"
 
     def detect_target_game_prefix(target_index):
@@ -91,6 +92,7 @@ def configure(public_module) -> None:
         public_module._ankh_instant_kill_enabled = False
         public_module._ankh_force_hit_enabled = False
         public_module._ankh_assassinate_enabled = False
+        public_module._ankh_autorun_enabled = False
         public_module._ankh_enemy_surge_enabled = False
         public_module._pending_parry_feedback_overlays = {}
         public_module._pending_parry_feedback_rewrite_count = 0
@@ -260,6 +262,7 @@ def configure(public_module) -> None:
             ("instant", instant_kill, ("char.incomingAttackHook",), "Instant Kill"),
             ("force", force_hit, ("char.hitHook",), "Force Hit"),
             ("assassinate", assassinate, (), "Assassinate"),
+            ("autorun", autorun, (), "Autorun"),
             ("enemy_surge", enemy_surge, (), "Enemy Surge"),
         )
         optional_closures = {}
@@ -306,7 +309,12 @@ def configure(public_module) -> None:
                     )
                     continue
 
-            feature_closure, unresolved = collect([root])
+            roots = [root]
+            if (feature == "autorun" and public_module.MOTION_DESCRIPTOR in donor_index
+                    and public_module.supports_autorun_motion(
+                        target_index, public_module._current_game_prefix)):
+                roots.append(public_module.MOTION_DESCRIPTOR)
+            feature_closure, unresolved = collect(roots)
             if unresolved:
                 injector.log(
                     f"Optional {label} skipped: unresolved donor classes: "
@@ -365,6 +373,7 @@ def configure(public_module) -> None:
         public_module._ankh_instant_kill_enabled = "instant" in optional_closures
         public_module._ankh_force_hit_enabled = "force" in optional_closures
         public_module._ankh_assassinate_enabled = "assassinate" in optional_closures
+        public_module._ankh_autorun_enabled = "autorun" in optional_closures
         public_module._ankh_enemy_surge_enabled = "enemy_surge" in optional_closures
 
         public_module._full_donor_payload = {
@@ -451,6 +460,7 @@ def configure(public_module) -> None:
             "instant": "_ankh_instant_kill_enabled",
             "force": "_ankh_force_hit_enabled",
             "assassinate": "_ankh_assassinate_enabled",
+            "autorun": "_ankh_autorun_enabled",
             "enemy_surge": "_ankh_enemy_surge_enabled",
         }
         labels = {
@@ -458,6 +468,7 @@ def configure(public_module) -> None:
             "instant": "Instant Kill",
             "force": "Force Hit",
             "assassinate": "Assassinate",
+            "autorun": "Autorun",
             "enemy_surge": "Enemy Surge",
         }
 
@@ -497,6 +508,29 @@ def configure(public_module) -> None:
             allowed,
         )
 
+    def patch_dungeon(text, hero_class_descriptor, hero_descriptor, initial_buffs=(last_stand,)):
+        # The core stages only Last Stand here. Final optional classes are chosen
+        # after the combat-hook checks in compile_smali_with_buff_click.
+        target_index = public_module._current_target_index
+        prefix = public_module._current_game_prefix
+        dungeon = injector.game_descriptor(prefix, "Dungeon")
+        char = injector.game_descriptor(prefix, "actors/Char")
+        buff = injector.game_descriptor(prefix, "actors/buffs/Buff")
+        affect = injector.resolve_member(
+            target_index, buff, ("affect", f"({char}Ljava/lang/Class;){buff}"),
+            method=True,
+        )
+        if affect is None or not {"public", "static"}.issubset(affect[1]):
+            raise injector.InjectError("Target Buff.affect(Char, Class) is missing or inaccessible")
+        hero = injector.resolve_member(
+            target_index, dungeon, ("hero", hero_descriptor), method=False,
+        )
+        if hero is None or "static" not in hero[1]:
+            raise injector.InjectError("Target Dungeon.hero static field is missing")
+        return public_module._original_patch_dungeon(
+            text, hero_class_descriptor, hero_descriptor, initial_buffs,
+        )
+
     def compile_smali_with_buff_click(
         java: Path,
         smali_jar: Path,
@@ -516,6 +550,9 @@ def configure(public_module) -> None:
         )
         assassinate_enabled = bool(
             getattr(public_module, "_ankh_assassinate_enabled", False)
+        )
+        autorun_enabled = bool(
+            getattr(public_module, "_ankh_autorun_enabled", False)
         )
         enemy_surge_enabled = bool(
             getattr(public_module, "_ankh_enemy_surge_enabled", False)
@@ -701,6 +738,7 @@ def configure(public_module) -> None:
             instant=instant_enabled,
             force=force_enabled,
             assassinate=assassinate_enabled,
+            autorun=autorun_enabled,
             enemy_surge=enemy_surge_enabled,
         )
 
@@ -719,6 +757,8 @@ def configure(public_module) -> None:
             keep.update(optional_sets.get("force", set()))
         if assassinate_enabled:
             keep.update(optional_sets.get("assassinate", set()))
+        if autorun_enabled:
+            keep.update(optional_sets.get("autorun", set()))
         if enemy_surge_enabled:
             keep.update(optional_sets.get("enemy_surge", set()))
 
@@ -728,6 +768,40 @@ def configure(public_module) -> None:
         for descriptor in optional_all.difference(keep):
             payload_path = directory / Path(descriptor[1:-1] + ".smali")
             payload_path.unlink(missing_ok=True)
+
+        if autorun_enabled:
+            public_module.write_autorun_motion_overlay(directory)
+        public_module.write_last_stand_death_overlay(directory)
+
+        initial_buffs = [last_stand]
+        initial_buffs.extend(
+            descriptor for enabled, descriptor in (
+                (parry_enabled, parry_riposte),
+                (instant_enabled, instant_kill),
+                (force_enabled, force_hit),
+                (assassinate_enabled, assassinate),
+                (autorun_enabled, autorun),
+                (enemy_surge_enabled, enemy_surge),
+            ) if enabled
+        )
+        for descriptor in initial_buffs:
+            if not (directory / Path(descriptor[1:-1] + ".smali")).is_file():
+                raise injector.InjectError("Missing starting buff payload: " + descriptor)
+        prefix = public_module._current_game_prefix
+        dungeon = injector.game_descriptor(prefix, "Dungeon")
+        dungeon_path = directory / Path(dungeon[1:-1] + ".smali")
+        dungeon_path.write_text(
+            patch_dungeon(
+                public_module._current_target_index[dungeon].text,
+                injector.game_descriptor(prefix, "actors/hero/HeroClass"),
+                injector.game_descriptor(prefix, "actors/hero/Hero"),
+                initial_buffs,
+            ),
+            encoding="utf-8",
+        )
+        injector.log("New hero buffs: " + ", ".join(
+            descriptor.rsplit("/", 1)[-1][:-1] for descriptor in initial_buffs
+        ))
 
         try:
             public_module._original_compile_smali(
@@ -758,6 +832,6 @@ def configure(public_module) -> None:
     injector.build_debug_payload = build_ankh_payload
     injector.payload_compatibility_errors = payload_compatibility_errors
     injector.find_class = public_module._original_find_class
-    injector.patch_dungeon = public_module._original_patch_dungeon
+    injector.patch_dungeon = patch_dungeon
     injector.compile_smali = compile_smali_with_buff_click
     injector.output_path = output_path

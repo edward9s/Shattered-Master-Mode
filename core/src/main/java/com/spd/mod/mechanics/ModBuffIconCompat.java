@@ -85,6 +85,8 @@ public final class ModBuffIconCompat {
      */
     private static int knownFallback(String fieldName) {
         switch (fieldName) {
+            case "HASTE":
+                return 41;
             case "HEART":
                 return 21;
             case "MARK":

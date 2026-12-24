@@ -31,7 +31,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import patch_android  # noqa: E402  (與本檔同目錄，僅定義函式)
 from extract_version import extract_version  # noqa: E402
-from rebase_source import rebase_mod_sources  # noqa: E402
+from rebase_source import omit_unsupported_motion, rebase_mod_sources  # noqa: E402
 from spd_source import detect_game_package  # noqa: E402
 
 MODGAME = Path("core/src/main/java/com/spd/mod/ModGame.java")
@@ -156,6 +156,7 @@ def patch_sources(spd: Path, depth: int) -> None:
             shutil.copytree(source, spd / name, dirs_exist_ok=True)
             print(f"Copied {name}/ -> {spd / name}")
 
+    omit_unsupported_motion(spd, spd, game_package)
     changed = rebase_mod_sources(spd, game_package)
     print(f"Rebased {changed} SMM Java source file(s) to {game_package}")
 

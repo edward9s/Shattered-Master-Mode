@@ -1087,12 +1087,12 @@ def patch_dungeon(
     text: str,
     hero_class_descriptor: str = HERO_CLASS,
     hero_descriptor: str = HERO,
+    initial_buffs: Sequence[str] | None = None,
 ) -> str:
     start, end, block = method_block(text, "init", "()V", require_static=True)
-    if MOD_ANKH in block:
-        raise InjectError("Dungeon.init() already contains ModAnkh injection")
+    if MOD_ANKH in block or "smmAttachInitialBuffs" in text:
+        raise InjectError("Dungeon.init() already contains SMM injection")
 
-    block, reg = allocate_local(block)
     anchor_re = re.compile(
         r"(?m)^(?P<line>\s*invoke-virtual(?:/range)?\s+\{[^}]*\},\s*"
         + re.escape(hero_class_descriptor)
@@ -1100,6 +1100,8 @@ def patch_dungeon(
         + re.escape(hero_descriptor)
         + r"\)V\s*)$"
     )
+    if initial_buffs is None:
+        block, reg = allocate_local(block)
     matches = list(anchor_re.finditer(block))
     if len(matches) != 1:
         raise InjectError(
@@ -1109,15 +1111,40 @@ def patch_dungeon(
 
     m = matches[0]
     indent = re.match(r"\s*", m.group("line")).group(0)
-    injected = (
-        "\n"
-        f"{indent}# SMM ModAnkh injection\n"
-        f"{indent}new-instance {reg}, {MOD_ANKH}\n"
-        f"{indent}invoke-direct {{{reg}}}, {MOD_ANKH}-><init>()V\n"
-        f"{indent}invoke-virtual {{{reg}}}, {MOD_ANKH}->collect()Z"
-    )
+    helper = ""
+    if initial_buffs is None:
+        injected = (
+            "\n"
+            f"{indent}# SMM ModAnkh injection\n"
+            f"{indent}new-instance {reg}, {MOD_ANKH}\n"
+            f"{indent}invoke-direct {{{reg}}}, {MOD_ANKH}-><init>()V\n"
+            f"{indent}invoke-virtual {{{reg}}}, {MOD_ANKH}->collect()Z"
+        )
+    else:
+        # Keep the original init registers untouched, even in large fork methods.
+        prefix = hero_descriptor.removesuffix("actors/hero/Hero;")
+        dungeon = game_descriptor(prefix, "Dungeon")
+        char = game_descriptor(prefix, "actors/Char")
+        buff = game_descriptor(prefix, "actors/buffs/Buff")
+        helper_name = "smmAttachInitialBuffs()V"
+        injected = (
+            f"\n{indent}# SMM starting buffs\n"
+            f"{indent}invoke-static {{}}, {dungeon}->{helper_name}"
+        )
+        instructions = [
+            f".method private static {helper_name}",
+            "    .locals 2",
+            f"    sget-object v0, {dungeon}->hero:{hero_descriptor}",
+        ]
+        for descriptor in initial_buffs:
+            instructions.extend([
+                f"    const-class v1, {descriptor}",
+                f"    invoke-static {{v0, v1}}, {buff}->affect({char}Ljava/lang/Class;){buff}",
+            ])
+        instructions.extend(["    return-void", ".end method"])
+        helper = "\n\n" + "\n".join(instructions) + "\n"
     block = block[:m.end()] + injected + block[m.end():]
-    return text[:start] + block + text[end:]
+    return text[:start] + block + text[end:] + helper
 
 
 def compile_smali(

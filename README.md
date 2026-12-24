@@ -8,7 +8,7 @@ SMM is mainly for sandbox testing, debugging, quick experiments, and creating un
 
 - **In-game editing:** Spawn enemies and items, change terrain, apply buffs, inspect objects, and modify game state.
 - **Debug Console:** Run commands for testing, inspection, spawning, teleporting, save transfer, and other developer tasks.
-- **Optional combat buffs:** Parry/Riposte, Instant Kill, Force Hit, Assassinate, Enemy Surge, and Last Stand.
+- **Optional buffs:** Parry/Riposte, Instant Kill, Force Hit, Assassinate, Autorun, Enemy Surge, and Last Stand.
 - **Preserves vanilla behavior:** SMM only changes gameplay when an SMM feature is actively used.
 - **Save transfer:** Export and import full save snapshots under `Documents/spd_saves/<app name>/` on Android and Desktop.
 
@@ -74,7 +74,7 @@ python inject_apk.py TARGET.apk --ankh-only
 python inject_jar.py TARGET.jar --ankh-only
 ```
 
-`--ankh-only` always includes the **ModAnkh + ModLastStand** core, including Store, Loot, Debug Console, and the Last Stand Tag.
+`--ankh-only` always includes the **ModAnkh + ModLastStand** core, including Store, Loot, Debug Console, and the Last Stand Tag. New heroes start with Last Stand and every compatible optional buff attached at its normal defaults, rather than receiving ModAnkh in their backpack. ModAnkh remains available through the Debug Console.
 
 When the target is compatible, it also adds these optional buffs:
 
@@ -82,6 +82,7 @@ When the target is compatible, it also adds these optional buffs:
 - Instant Kill
 - Force Hit
 - Assassinate
+- Autorun — automatic combat, exploration and optional floor clearing ([details](docs/autorun.md))
 - Enemy Surge
 
 If one of those optional features is incompatible with the target fork, the injector skips that feature instead of failing the entire minimal injection.

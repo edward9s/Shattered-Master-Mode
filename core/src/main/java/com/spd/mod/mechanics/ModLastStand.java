@@ -5,14 +5,13 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Invulnerability;
-import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.ShieldBuff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.effects.SpellSprite;
 import com.shatteredpixel.shatteredpixeldungeon.items.potions.PotionOfHealing;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
 import com.shatteredpixel.shatteredpixeldungeon.ui.BuffIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndInfoBuff;
-import com.spd.mod.ModGame;
+import com.spd.mod.ModVersion;
 import com.spd.mod.items.WndModLoot;
 import com.watabou.noosa.Image;
 import com.watabou.noosa.audio.Sample;
@@ -24,21 +23,16 @@ import java.lang.reflect.Method;
 /**
  * Permanent Master Mode survival buff with built-in Loot storage and UI.
  *
- * The persistent Last Stand object remains a plain Buff. A hidden ShieldBuff
- * hook performs pre-damage interception after save restoration has completed.
- * If normal shield-handled damage would be lethal, the hook limits it to leave
- * 1 HP and schedules Last Stand to recover like a blessed Ankh: restore the
- * bearer to 25% HP, cure ailments, grant temporary invulnerability, and play
- * the blessed-Ankh recovery effects. It also recovers any living bearer that
- * reaches exactly 1 HP through a mechanic which bypasses normal shielding.
+ * The injected Char.damage death dispatch and Hero.die entry intercept death
+ * before native death methods run. Recovery restores 25% HP, cures ailments,
+ * grants temporary invulnerability, and plays the blessed-Ankh effects.
+ * Any living bearer reaching exactly 1 HP also recovers.
  *
  * When attached to the Hero, the same buff also owns shared Loot storage.
  * Binary injectors patch the target BuffIndicator so tapping this buff opens the
  * Loot / Put / Take / Console panel. Full SMM may also expose an optional edge Tag.
  *
- * This does not guarantee survival. Damage which bypasses normal shielding can
- * still kill if it skips directly past 1 HP, and direct die() calls or other
- * special death mechanics can bypass the protection.
+ * The death guards also work for damage which bypasses shields.
  */
 public class ModLastStand extends Buff {
 
@@ -85,16 +79,6 @@ public class ModLastStand extends Buff {
         }
         for (ModLastStand lastStand : ch.buffs(ModLastStand.class)) {
             return lastStand;
-        }
-        return null;
-    }
-
-    private static LethalShieldHook findHook(Char ch) {
-        if (ch == null) {
-            return null;
-        }
-        for (LethalShieldHook hook : ch.buffs(LethalShieldHook.class)) {
-            return hook;
         }
         return null;
     }
@@ -174,27 +158,15 @@ public class ModLastStand extends Buff {
         }
     }
 
-    private void ensureLethalHook() {
-        if (target != null && findHook(target) == null) {
-            LethalShieldHook.attachRuntime(target);
-        }
+    /** Called before native death methods perform cleanup or other side effects. */
+    public static boolean preventDeath(Char target) {
+        ModLastStand stand = find(target);
+        if (stand == null) return false;
+        stand.recover();
+        return true;
     }
 
-    private void armRecovery() {
-        if (target == null || !target.isAlive()) {
-            return;
-        }
-
-        // Schedule recovery to happen as soon as actors can run again, after
-        // the lethal hit has been limited to leave the target at 1 HP.
-        scheduleNow();
-    }
-
-    private void recoverFromOneHP() {
-        if (target == null || !target.isAlive() || target.HP != 1) {
-            return;
-        }
-
+    private void recover() {
         // Match blessed-Ankh resurrection semantics: recover to 25% max HP,
         // cure ailments, then grant the same temporary invulnerability.
         target.HP = Math.max(1, target.HT / 4);
@@ -210,13 +182,10 @@ public class ModLastStand extends Buff {
 
     @Override
     public boolean act() {
-        // Installing the hidden shield hook here avoids mutating the target's
-        // buff collection while save restoration or sprite-state iteration runs.
-        ensureLethalHook();
         ensureOptionalTag();
 
         if (target != null && target.isAlive() && target.HP == 1) {
-            recoverFromOneHP();
+            recover();
         }
 
         spend(TICK);
@@ -225,13 +194,16 @@ public class ModLastStand extends Buff {
 
     @Override
     public void detach() {
+        if (target instanceof Hero && target.HP > 0 && isAttached()) {
+            // A live detach is unusual outside an explicit user removal.
+            // Log the caller before touching the stored loot.
+            new Throwable("SMM Last Stand detached while alive (HP="
+                    + target.HP + "/" + target.HT + ")").printStackTrace();
+        }
         if (target instanceof Hero && Dungeon.level != null) {
             Hero hero = (Hero) target;
             storage.reclaimPending(hero);
             storage.dump(hero);
-        }
-        if (target != null) {
-            Buff.detach(target, LethalShieldHook.class);
         }
         super.detach();
         BuffIndicator.refreshHero();
@@ -267,10 +239,10 @@ public class ModLastStand extends Buff {
 
     @Override
     public String desc() {
-        return "Lethal damage handled by normal shielding leaves 1 HP, then restores 25% HP, cures ailments, "
-                + "and grants blessed-Ankh invulnerability. Some direct death effects can still bypass it. "
+        return "Prevents death through normal damage and direct hero death. "
+                + "Restores 25% HP, cures ailments, and grants blessed-Ankh invulnerability. "
                 + "Tap to open Loot storage."
-                + "\n\nSMM v" + ModGame.VERSION;
+                + "\n\nSMM v" + ModVersion.VERSION;
     }
 
     @Override
@@ -288,70 +260,6 @@ public class ModLastStand extends Buff {
         } else {
             // Old Last Stand saves predate Loot storage; treat a missing payload as empty storage.
             storage = new ModLootStorage();
-        }
-    }
-
-    /** Hidden ShieldBuff bridge; restored copies refuse to attach. */
-    public static class LethalShieldHook extends ShieldBuff {
-
-        private boolean restoredFromBundle;
-
-        {
-            try {
-                Field field = ShieldBuff.class.getDeclaredField("shieldUsePriority");
-                field.setAccessible(true);
-                field.setInt(this, -1000);
-            } catch (ReflectiveOperationException | SecurityException ignored) {
-                // Older forks such as RKA do not expose shield-use priority.
-            }
-        }
-
-        static void attachRuntime(Char target) {
-            new LethalShieldHook().attachTo(target);
-        }
-
-        @Override
-        public boolean attachTo(Char target) {
-            if (restoredFromBundle) {
-                restoredFromBundle = false;
-                return false;
-            }
-            return super.attachTo(target);
-        }
-
-        @Override
-        public void restoreFromBundle(Bundle bundle) {
-            super.restoreFromBundle(bundle);
-            restoredFromBundle = true;
-        }
-
-        @Override
-        public int shielding() {
-            return target != null
-                    && target.isAlive()
-                    && ModLastStand.find(target) != null
-                    ? 1
-                    : 0;
-        }
-
-        @Override
-        public int absorbDamage(int dmg) {
-            ModLastStand lastStand = ModLastStand.find(target);
-
-            if (lastStand == null
-                    || !target.isAlive()
-                    || target.HP <= 0
-                    || dmg < target.HP) {
-                return dmg;
-            }
-
-            lastStand.armRecovery();
-            return Math.max(0, target.HP - 1);
-        }
-
-        @Override
-        public int icon() {
-            return ModBuffIconCompat.get("NONE");
         }
     }
 }

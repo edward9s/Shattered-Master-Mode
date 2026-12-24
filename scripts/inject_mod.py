@@ -665,6 +665,8 @@ def patch_buff_indicator(file_path: Path) -> None:
 {indent}\t\t((com.spd.mod.mechanics.ModForceHit) buff).openInfo();
 {indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModAssassinate) {{
 {indent}\t\t((com.spd.mod.mechanics.ModAssassinate) buff).openInfo();
+{indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModAutorun) {{
+{indent}\t\t((com.spd.mod.mechanics.ModAutorun) buff).openInfo();
 {indent}\t}} else if (buff instanceof com.spd.mod.mechanics.ModEnemySurge) {{
 {indent}\t\t((com.spd.mod.mechanics.ModEnemySurge) buff).openInfo();
 {indent}\t}} else if (buff.icon() != NONE) {{
@@ -680,6 +682,7 @@ def patch_buff_indicator(file_path: Path) -> None:
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModInstantKill
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModForceHit
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModAssassinate
+{method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModAutorun
 {method_indent}\t\t\t|| buff instanceof com.spd.mod.mechanics.ModEnemySurge) {{
 {method_indent}\t\tif (buff.icon() != NONE) GameScene.show(new WndInfoBuff(buff));
 {method_indent}\t\treturn true;
@@ -866,6 +869,81 @@ def patch_char(file_path: Path) -> None:
     print(f"Char.attack Instant Kill hook injected successfully into {file_path}")
 
 
+def patch_char_death(file_path: Path) -> None:
+    """Intercept the native virtual death dispatch, not subclass die methods."""
+    content = file_path.read_text(encoding="utf-8")
+    masked = _mask_non_code(content)
+    char = re.search(r"\bclass\s+Char\b[^;{}]*\{", masked)
+    if char is None:
+        raise RuntimeError(f"Char class not found in {file_path}")
+    end = _find_matching(masked, char.end() - 1, "{", "}")
+    replacements = []
+    for method in re.finditer(r"\bvoid\s+damage\s*\([^)]*\)\s*\{", masked[char.end():end]):
+        start = char.end() + method.start()
+        prefix = masked[char.end():start]
+        if prefix.count("{") != prefix.count("}"):
+            continue
+        body_start = char.end() + method.end()
+        body_end = _find_matching(masked, body_start - 1, "{", "}")
+        body = masked[body_start:body_end]
+        if "ModLastStand.preventDeath(" in body:
+            raise RuntimeError(f"Char.damage already contains Last Stand guard in {file_path}")
+        for call in re.finditer(r"(?<![\w$.])(?:this\s*\.\s*)?die\s*\(", body):
+            if body[:call.start()].rstrip().endswith("."):
+                continue
+            first = body_start + call.start()
+            close = _find_matching(masked, body_start + call.end() - 1, "(", ")")
+            semicolon = re.match(r"\s*;", masked[close + 1:body_end])
+            if semicolon is None:
+                raise RuntimeError(f"Unsupported death dispatch in {file_path}")
+            last = close + 1 + semicolon.end()
+            replacements.append((first, last))
+    if not replacements:
+        raise RuntimeError(f"No Char.damage virtual death dispatch in {file_path}")
+    for first, last in reversed(replacements):
+        content = (content[:first]
+                   + "{ if (!com.spd.mod.mechanics.ModLastStand.preventDeath(this)) "
+                   + content[first:last] + " }" + content[last:])
+    file_path.write_text(content, encoding="utf-8")
+    print(f"Char.damage Last Stand death dispatch guard injected into {file_path}")
+
+
+def patch_hero_death(file_path: Path) -> None:
+    content = file_path.read_text(encoding="utf-8")
+    masked = _mask_non_code(content)
+    hero = re.search(r"\bclass\s+Hero\b[^;{}]*\{", masked)
+    if hero is None:
+        raise RuntimeError(f"Hero class not found in {file_path}")
+    end = _find_matching(masked, hero.end() - 1, "{", "}")
+    pattern = re.compile(
+        r"\b(?P<flags>(?:(?:public|protected|private|static|final|synchronized|strictfp)\s+)*)"
+        r"void\s+die\s*\(\s*(?:(?:final\s+)?(?:java\.lang\.)?Object"
+        r"\s+[A-Za-z_$][\w$]*)?\s*\)\s*\{"
+    )
+    entries = []
+    for match in pattern.finditer(masked, hero.end(), end):
+        prefix = masked[hero.end():match.start()]
+        if prefix.count("{") != prefix.count("}"):
+            continue
+        if {"static", "private"}.intersection(match.group("flags").split()):
+            raise RuntimeError(f"Hero.die is not a native instance death entry in {file_path}")
+        body_end = _find_matching(masked, match.end() - 1, "{", "}")
+        if "ModLastStand.preventDeath(" in content[match.end():body_end]:
+            raise RuntimeError(f"Hero.die already contains Last Stand guard in {file_path}")
+        entries.append(match.end())
+    if not entries:
+        raise RuntimeError(f"No supported Hero.die(Object) or Hero.die() entry in {file_path}")
+    for at in reversed(entries):
+        content = (
+            content[:at]
+            + "\n\t\t// MASTER_MODE_LAST_STAND_DEATH"
+            + "\n\t\tif (com.spd.mod.mechanics.ModLastStand.preventDeath(this)) return;\n"
+            + content[at:]
+        )
+    file_path.write_text(content, encoding="utf-8")
+    print(f"Hero.die Last Stand guard injected into {file_path}")
+
+
 patch_wndgame(wnd_path)
 
 # WndGame and Char live under the detected SPD-family package root.
@@ -879,6 +957,8 @@ if not char_path.is_file():
 patch_char(char_path)
 patch_char_hit(char_path)
 patch_direct_damage_overrides(package_root, char_path)
+patch_char_death(char_path)
+patch_hero_death(package_root / 'actors' / 'hero' / 'Hero.java')
 patch_defense_feedback(package_root)
 
 wnd_use_item_path = package_root / 'windows' / 'WndUseItem.java'
